@@ -1,23 +1,38 @@
 #ifndef _LATTICE_CLOVER_MRHS_KERNELS_H
 #define _LATTICE_CLOVER_MRHS_KERNELS_H
-// Fused multi-RHS CUDA kernels for the native Legacy-MG batch path
-// (applyCloverMultigridMultiRhsQcu).  Every batch kernel takes a contiguous
+// Fused multi-RHS CUDA kernels for the native Legacy-MG and standalone
+// batch paths (applyCloverMultigridMultiRhsQcu /
+// applyCloverBistabCgMultiRhsQcu).  Every batch kernel takes a contiguous
 // [n_rhs][vector_size] layout and processes all right-hand sides in one
-// launch; these are real multi-RHS kernels, not host loops over the existing
-// single-RHS kernels.  The Wilson bodies below are copied from
-// wilson_dslash.cu with the RHS dimension wrapped around the per-site work.
+// launch.  The Wilson bodies below are copied from wilson_dslash.cu; a
+// block-local (site, RHS) interleaved thread mapping handles one RHS per
+// thread and lets lanes at the same site share gauge/Clover cache lines
+// while preserving each RHS's per-site arithmetic order.
 namespace qcu {
 #define __X__
 #define __Y__
 #define __Z__
 #define __T__
 template <typename T, bool ApplyClover, bool HopPhase>
-__global__ void wilson_dslash_batch(void *device_U, void *device_src,
-                                    void *device_dest, void *device_params,
-                                    void *device_clover, bool block_diagonal,
-                                    int n_rhs, long long rhs_stride) {
-  int idx = blockIdx.x * blockDim.x + threadIdx.x;
-  for (int rhs_index = 0; rhs_index < n_rhs; ++rhs_index) {
+__global__ void wilson_dslash_batch(void *__restrict__ device_U,
+                                    void *__restrict__ device_src,
+                                    void *__restrict__ device_dest,
+                                    void *__restrict__ device_params,
+                                    void *__restrict__ device_clover,
+                                    bool block_diagonal, int n_rhs,
+                                    long long rhs_stride) {
+  // Interleave (site, RHS) inside each warp so lanes handling the same site
+  // share gauge-link loads through warp coalescing/broadcast.  The arithmetic
+  // body still processes exactly one RHS per thread, preserving the validated
+  // summation order bit-for-bit.
+  if (n_rhs <= 0 || static_cast<int>(blockDim.x) < n_rhs) return;
+  const int sites_per_block = static_cast<int>(blockDim.x) / n_rhs;
+  if (sites_per_block <= 0 ||
+      static_cast<int>(threadIdx.x) >= sites_per_block * n_rhs)
+    return;
+  const int rhs_index = static_cast<int>(threadIdx.x) % n_rhs;
+  const int site_in_block = static_cast<int>(threadIdx.x) / n_rhs;
+  const int idx = static_cast<int>(blockIdx.x) * sites_per_block + site_in_block;
   // NOTE: 'parity' is reused as a temporary coordinate-decomposition variable.
   // The input 'idx' is decomposed into (x,y,z,t) using 'parity' as workspace,
   // then overwritten with params[_PARITY_] for its actual parity semantics.
@@ -355,14 +370,13 @@ __global__ void wilson_dslash_batch(void *device_U, void *device_src,
   } else {
     give_dest(origin_dest, dest, lat_xyzt);
   }
-  }
 }
 
 template <typename T>
-__global__ void wilson_dslash_inside_batch(void *device_U, void *device_src,
-                                           void *device_dest,
-                                           void *device_params, int n_rhs,
-                                           long long rhs_stride) {
+__global__ void wilson_dslash_inside_batch(
+    void *__restrict__ device_U, void *__restrict__ device_src,
+    void *__restrict__ device_dest, void *__restrict__ device_params,
+    int n_rhs, long long rhs_stride) {
   // ALGORITHM-NOTE: multi-rank interior kernel: every thread computes one
   // site's local-origin hops; jumps that would leave the local box along a
   // distributed axis are skipped (the matching `wilson_dslash_<dir>_send`
@@ -372,8 +386,18 @@ __global__ void wilson_dslash_inside_batch(void *device_U, void *device_src,
   // Keep the guard/bounds split identical to the single-rank fused kernel:
   // changing which hop lives inside vs recv changes floating-point summation
   // order and breaks bit-identical iteration/true-residual acceptance tests.
-  int idx = blockIdx.x * blockDim.x + threadIdx.x;
-  for (int rhs_index = 0; rhs_index < n_rhs; ++rhs_index) {
+  // Interleave (site, RHS) inside each warp so lanes handling the same site
+  // share gauge-link loads through warp coalescing/broadcast.  The arithmetic
+  // body still processes exactly one RHS per thread, preserving the validated
+  // summation order bit-for-bit.
+  if (n_rhs <= 0 || static_cast<int>(blockDim.x) < n_rhs) return;
+  const int sites_per_block = static_cast<int>(blockDim.x) / n_rhs;
+  if (sites_per_block <= 0 ||
+      static_cast<int>(threadIdx.x) >= sites_per_block * n_rhs)
+    return;
+  const int rhs_index = static_cast<int>(threadIdx.x) % n_rhs;
+  const int site_in_block = static_cast<int>(threadIdx.x) / n_rhs;
+  const int idx = static_cast<int>(blockIdx.x) * sites_per_block + site_in_block;
   // NOTE: 'parity' is reused as a temporary coordinate-decomposition variable.
   // The input 'idx' is decomposed into (x,y,z,t) using 'parity' as workspace,
   // then overwritten with params[_PARITY_] for its actual parity semantics.
@@ -691,7 +715,6 @@ __global__ void wilson_dslash_inside_batch(void *device_U, void *device_src,
   }
 #endif
   give_dest(origin_dest, dest, lat_xyzt);
-  }
 }
 
 #undef __X__

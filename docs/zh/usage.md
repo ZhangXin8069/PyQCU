@@ -263,7 +263,9 @@ mpirun -np 4 python docs/en/guide/production.py \
 （`PYQCU_MG_COARSE_C64=1`，可选 `PYQCU_MG_FINE64=1`）的组走融合多右端入口
 `applyCloverMultigridMultiRhsQcu`：批量融合 Wilson/Clover/fine64-MR/FGMRES/
 向量 kernel 在一个 tile 内处理多个 RHS 列（默认 tile 4，`PYQCU_MRHS_TILE`），
-粗层仍按活跃 RHS 调用既有已验证混合粗求解器；`last_report` 记录
+并融合批量 Wilson halo send/recv、compact 块对角 Clover 矩阵和批量带保护粗层
+BiCGStab（批量点积/向量、宽 stencil dslash 与每方向一次粗 halo 交换）；
+`last_report` 记录
 `native_multi_rhs_kernel=True`、`batch_kernel_granularity="fused_multi_rhs_kernel"`、
 `native_multi_rhs_scope` 与 `native_rhs_tile`。不支持配置（或
 `PYQCU_MRHS_FUSED=0`）保持逐源持久组路径

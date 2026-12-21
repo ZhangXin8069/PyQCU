@@ -1,7 +1,10 @@
 #include "../include/qcu.h"
+#pragma optimize(5)
 #include "../include/lattice_clover_mrhs_kernels.h"
 #include "../include/lattice_clover_mrhs_kernels_ext.h"
+#include "../include/lattice_clover_mrhs_halo_kernels.h"
 #include "../include/lattice_clover_mrhs_standalone.h"
+#include "../include/lattice_clover_mrhs_coarse.h"
 #include "../python/pyqcu.h"
 #include <complex>
 #include <cstring>
@@ -9,7 +12,6 @@
 #include <vector>
 #include <cmath>
 #include <limits>
-#pragma optimize(5)
 using namespace qcu;
 namespace qcu {
 namespace mrhs_detail {
@@ -134,15 +136,24 @@ void run_wilson_batch(LatticeSet<T> *set, void *gauge, void *out_batch,
   const bool multi = !(grid[0] == 1 && grid[1] == 1 && grid[2] == 1 &&
                        grid[3] == 1);
   const bool phase = !qcu::hop_signs_trivial(set->host_params);
+  if (n_rhs > 256)
+    throw std::runtime_error("fused multi-RHS width exceeds 256");
+  unsigned int batch_threads = set->blockDim.x;
+  if (batch_threads < static_cast<unsigned int>(n_rhs))
+    batch_threads = 256;
+  const int sites_per_block =
+      static_cast<int>(batch_threads) / n_rhs;
+  const dim3 batch_grid(static_cast<unsigned int>(
+      (set->lat_4dim + sites_per_block - 1) / sites_per_block));
   if (!multi) {
     if (phase) {
       wilson_dslash_batch<T, false, true>
-          <<<set->gridDim, set->blockDim, 0, stream>>>(
+          <<<batch_grid, batch_threads, 0, stream>>>(
               gauge, const_cast<void *>(in_batch), out_batch, device_params,
               nullptr, false, n_rhs, n_vec);
     } else {
       wilson_dslash_batch<T, false, false>
-          <<<set->gridDim, set->blockDim, 0, stream>>>(
+          <<<batch_grid, batch_threads, 0, stream>>>(
               gauge, const_cast<void *>(in_batch), out_batch, device_params,
               nullptr, false, n_rhs, n_vec);
     }
@@ -165,49 +176,51 @@ void run_wilson_batch(LatticeSet<T> *set, void *gauge, void *out_batch,
                         true};
   // Spatial dimensions that are not decomposed are wrapped by the inside
   // kernel itself; only the decomposed spatial axes and the time axis launch
-  // halo sends.  Time always uses the split send/recv path.
+  // halo sends.  Time always uses the split send/recv path.  Record the
+  // input-ready event on the main stream, launch all halo send kernels on the
+  // dedicated copy stream, and immediately queue the interior kernel on the
+  // main stream so send computation, D2H staging, blocking MPI exchange and
+  // H2D staging overlap with the interior kernel.  The per-thread arithmetic
+  // and main-stream kernel order are unchanged.
+  cudaStream_t copy_stream = set->stream_dims[0];
+  checkCudaErrors(cudaEventRecord(halo.ev_send, stream));
+  checkCudaErrors(cudaStreamWaitEvent(copy_stream, halo.ev_send, 0));
   for (int d = 0; d < _DIM_; ++d) {
     if (!comm[d]) continue;
-    for (int b = 0; b < n_rhs; ++b) {
-      const size_t off = static_cast<size_t>(b) *
-                         static_cast<size_t>(halo.stride_bytes[d]);
-      void *sb = static_cast<char *>(halo.dev_sB[d]) + off;
-      void *sf = static_cast<char *>(halo.dev_sF[d]) + off;
-      void *src = static_cast<void *>(
-          static_cast<char *>(const_cast<void *>(in_batch)) +
-          static_cast<size_t>(b) * static_cast<size_t>(n_vec) *
-              sizeof(LatticeComplex<T>));
-      if (d == _X_)
-        wilson_dslash_x_send<T>
-            <<<set->gridDim_3dim[_X_], set->blockDim, 0, stream>>>(
-                gauge, src, device_params, sb, sf);
-      else if (d == _Y_)
-        wilson_dslash_y_send<T>
-            <<<set->gridDim_3dim[_Y_], set->blockDim, 0, stream>>>(
-                gauge, src, device_params, sb, sf);
-      else if (d == _Z_)
-        wilson_dslash_z_send<T>
-            <<<set->gridDim_3dim[_Z_], set->blockDim, 0, stream>>>(
-                gauge, src, device_params, sb, sf);
-      else
-        wilson_dslash_t_send<T>
-            <<<set->gridDim_3dim[_T_], set->blockDim, 0, stream>>>(
-                gauge, src, device_params, sb, sf);
-    }
+    dim3 sgrid = set->gridDim_3dim[d];
+    sgrid.y = static_cast<unsigned int>(n_rhs);
+    const long long vec_stride = static_cast<long long>(n_vec);
+    const long long halo_stride = halo.stride_elems[d];
+    if (d == _X_)
+      wilson_dslash_x_send_batch<T>
+          <<<sgrid, set->blockDim, 0, copy_stream>>>(
+              gauge, const_cast<void *>(in_batch), device_params,
+              halo.dev_sB[d], halo.dev_sF[d], n_rhs, vec_stride,
+              halo_stride);
+    else if (d == _Y_)
+      wilson_dslash_y_send_batch<T>
+          <<<sgrid, set->blockDim, 0, copy_stream>>>(
+              gauge, const_cast<void *>(in_batch), device_params,
+              halo.dev_sB[d], halo.dev_sF[d], n_rhs, vec_stride,
+              halo_stride);
+    else if (d == _Z_)
+      wilson_dslash_z_send_batch<T>
+          <<<sgrid, set->blockDim, 0, copy_stream>>>(
+              gauge, const_cast<void *>(in_batch), device_params,
+              halo.dev_sB[d], halo.dev_sF[d], n_rhs, vec_stride,
+              halo_stride);
+    else
+      wilson_dslash_t_send_batch<T>
+          <<<sgrid, set->blockDim, 0, copy_stream>>>(
+              gauge, const_cast<void *>(in_batch), device_params,
+              halo.dev_sB[d], halo.dev_sF[d], n_rhs, vec_stride,
+              halo_stride);
   }
-  // Record when the send kernels have produced the halo buffers, then run
-  // the interior kernel on the main stream while the D2H copy, blocking MPI
-  // exchange and H2D copy execute on the dedicated copy stream.  This mirrors
-  // LatticeWilsonDslash::run_mpi's 2026-12-16 overlap and keeps the arithmetic
-  // and kernel order unchanged (all data kernels remain on the main stream).
-  checkCudaErrors(cudaEventRecord(halo.ev_send, stream));
-  cudaStream_t copy_stream = set->stream_dims[0];
   wilson_dslash_inside_batch<T>
-      <<<set->gridDim, set->blockDim, 0, stream>>>(
+      <<<batch_grid, batch_threads, 0, stream>>>(
           gauge, const_cast<void *>(in_batch), out_batch, device_params,
           n_rhs, n_vec);
   check_kernel_error<T>();
-  checkCudaErrors(cudaStreamWaitEvent(copy_stream, halo.ev_send, 0));
   for (int d = 0; d < _DIM_; ++d) {
     if (!comm[d]) continue;
     const size_t bytes = static_cast<size_t>(n_rhs) *
@@ -256,19 +269,12 @@ void run_wilson_batch(LatticeSet<T> *set, void *gauge, void *out_batch,
   checkCudaErrors(cudaStreamWaitEvent(stream, halo.ev_h2d, 0));
   for (int d = 0; d < _DIM_; ++d) {
     if (!comm[d]) continue;
-    for (int b = 0; b < n_rhs; ++b) {
-      const size_t off = static_cast<size_t>(b) *
-                         static_cast<size_t>(halo.stride_bytes[d]);
-      void *rb = static_cast<char *>(halo.dev_rB[d]) + off;
-      void *rf = static_cast<char *>(halo.dev_rF[d]) + off;
-      void *dest = static_cast<void *>(
-          static_cast<char *>(out_batch) +
-          static_cast<size_t>(b) * static_cast<size_t>(n_vec) *
-              sizeof(LatticeComplex<T>));
-      qcu::launch_wilson_recv<T>(
-          phase, d, set->gridDim_3dim[d], set->blockDim, stream, gauge, dest,
-          device_params, rb, rf);
-    }
+    dim3 rgrid = set->gridDim_3dim[d];
+    rgrid.y = static_cast<unsigned int>(n_rhs);
+    qcu::launch_wilson_recv_batch<T>(
+        phase, d, rgrid, set->blockDim, stream, gauge, out_batch,
+        device_params, halo.dev_rB[d], halo.dev_rF[d], n_rhs,
+        static_cast<long long>(n_vec), halo.stride_elems[d]);
   }
   check_kernel_error<T>();
 }
@@ -306,11 +312,15 @@ void batch_dot_host(LatticeComplex<T> *partials0, LatticeComplex<T> *result0,
                     const LatticeComplex<T> *a, const LatticeComplex<T> *b,
                     int n, int n_rhs, int nblocks, cudaStream_t stream,
                     std::vector<std::complex<T> > &out) {
-  dim3 grid(nblocks, n_rhs);
+  const int need_blocks = (n + 255) / 256;
+  const int blocks = (nblocks < need_blocks ? nblocks : need_blocks) > 0
+                         ? (nblocks < need_blocks ? nblocks : need_blocks)
+                         : 1;
+  dim3 grid(blocks, n_rhs);
   mrhs_dot_batch_kernel<T><<<grid, 256, 0, stream>>>(
-      a, b, partials0, n, nblocks, n_rhs);
+      a, b, partials0, n, blocks, n_rhs);
   mrhs_dot_reduce_batch_kernel<T><<<n_rhs, 256, 0, stream>>>(
-      partials0, result0, nblocks, n_rhs);
+      partials0, result0, blocks, n_rhs);
   check_kernel_error<T>();
   std::vector<LatticeComplex<T> > host(n_rhs);
   checkCudaErrors(cudaMemcpyAsync(host.data(), result0,
@@ -347,11 +357,19 @@ void batch_dot_pair_host(LatticeComplex<T> *partials0,
                          std::vector<std::complex<T> > &out0,
                          std::vector<std::complex<T> > &out1,
                          bool reduce_mpi = true) {
-  dim3 grid(nblocks, n_rhs);
-  mrhs_dot_pair_batch_kernel<T><<<grid, 256, 0, stream>>>(
-      a, b0, b1, partials0, partials1, n, nblocks, n_rhs);
+  const int need_blocks = (n + 255) / 256;
+  int blocks = nblocks < need_blocks ? nblocks : need_blocks;
+  if (blocks < 1) blocks = 1;
+  dim3 grid(blocks, n_rhs);
+  if (b1 == a) {
+    mrhs_dot_pair_self_batch_kernel<T><<<grid, 256, 0, stream>>>(
+        a, b0, partials0, partials1, n, blocks, n_rhs);
+  } else {
+    mrhs_dot_pair_batch_kernel<T><<<grid, 256, 0, stream>>>(
+        a, b0, b1, partials0, partials1, n, blocks, n_rhs);
+  }
   mrhs_dot_pair_reduce_batch_kernel<T><<<n_rhs, 256, 0, stream>>>(
-      partials0, partials1, result0, result1, nblocks, n_rhs);
+      partials0, partials1, result0, result1, blocks, n_rhs);
   check_kernel_error<T>();
   std::vector<LatticeComplex<T> > h0(n_rhs), h1(n_rhs);
   checkCudaErrors(cudaMemcpyAsync(h0.data(), result0,
@@ -399,11 +417,20 @@ void batch_dot_two_host(LatticeComplex<T> *partials0,
                         int nblocks, cudaStream_t stream,
                         std::vector<std::complex<T> > &out0,
                         std::vector<std::complex<T> > &out1) {
-  dim3 grid(nblocks, n_rhs);
-  mrhs_dot_two_batch_kernel<T><<<grid, 256, 0, stream>>>(
-      left0, right0, left1, right1, partials0, partials1, n, nblocks, n_rhs);
+  const int need_blocks = (n + 255) / 256;
+  int blocks = nblocks < need_blocks ? nblocks : need_blocks;
+  if (blocks < 1) blocks = 1;
+  dim3 grid(blocks, n_rhs);
+  if (left1 == right0 && right1 == right0) {
+    mrhs_dot_rho_norm_batch_kernel<T><<<grid, 256, 0, stream>>>(
+        left0, right0, partials0, partials1, n, blocks, n_rhs);
+  } else {
+    mrhs_dot_two_batch_kernel<T><<<grid, 256, 0, stream>>>(
+        left0, right0, left1, right1, partials0, partials1, n, blocks,
+        n_rhs);
+  }
   mrhs_dot_pair_reduce_batch_kernel<T><<<n_rhs, 256, 0, stream>>>(
-      partials0, partials1, result0, result1, nblocks, n_rhs);
+      partials0, partials1, result0, result1, blocks, n_rhs);
   check_kernel_error<T>();
   std::vector<LatticeComplex<T> > h0(n_rhs), h1(n_rhs);
   checkCudaErrors(cudaMemcpyAsync(h0.data(), result0,
@@ -440,10 +467,19 @@ void batch_dot_two_host(LatticeComplex<T> *partials0,
 }
 
 template <typename T>
+dim3 clover_interleaved_grid(int lat_xyzt, int n_rhs) {
+  if (n_rhs <= 0 || n_rhs > 256)
+    throw std::runtime_error("fused Clover batch width out of range");
+  const int sites_per_block = 256 / n_rhs;
+  return dim3(static_cast<unsigned int>(
+      (lat_xyzt + sites_per_block - 1) / sites_per_block));
+}
+
+template <typename T>
 void clover_give_batch(const void *clover, const void *src, void *dst,
                        int n_rhs, int n_vec, int lat_xyzt,
                        bool block_diag, cudaStream_t stream) {
-  dim3 grid((lat_xyzt + 255) / 256);
+  dim3 grid = clover_interleaved_grid<T>(lat_xyzt, n_rhs);
   mrhs_clover_give_batch<T><<<grid, 256, 0, stream>>>(
       clover, src, dst, n_rhs, n_vec, lat_xyzt, block_diag);
   check_kernel_error<T>();
@@ -454,7 +490,7 @@ void clover_subtract_batch(const void *clover, const void *src,
                            const void *sub, void *dst, T scale, int n_rhs,
                            int n_vec, int lat_xyzt, bool block_diag,
                            cudaStream_t stream) {
-  dim3 grid((lat_xyzt + 255) / 256);
+  dim3 grid = clover_interleaved_grid<T>(lat_xyzt, n_rhs);
   mrhs_clover_subtract_batch<T><<<grid, 256, 0, stream>>>(
       clover, src, sub, dst, scale, n_rhs, n_vec, lat_xyzt, block_diag);
   check_kernel_error<T>();
@@ -464,7 +500,7 @@ template <typename T>
 void clover_compact_give_batch(const void *clover, const void *src, void *dst,
                                int n_rhs, int n_vec, int lat_xyzt,
                                cudaStream_t stream) {
-  dim3 grid(static_cast<unsigned int>((lat_xyzt + 255) / 256));
+  dim3 grid = clover_interleaved_grid<T>(lat_xyzt, n_rhs);
   mrhs_clover_compact_give_batch<T><<<grid, 256, 0, stream>>>(
       static_cast<const LatticeComplex<T> *>(clover),
       static_cast<const LatticeComplex<T> *>(src),
@@ -477,11 +513,25 @@ template <typename T>
 void clover_compact_inv_subtract_batch(
     const void *clover, const void *base_in, const void *subtract, void *dst,
     T scale, int n_rhs, int n_vec, int lat_xyzt, cudaStream_t stream) {
-  dim3 grid(static_cast<unsigned int>((lat_xyzt + 255) / 256));
+  dim3 grid = clover_interleaved_grid<T>(lat_xyzt, n_rhs);
   mrhs_clover_compact_inv_subtract_batch<T><<<grid, 256, 0, stream>>>(
       static_cast<const LatticeComplex<T> *>(clover),
       static_cast<const LatticeComplex<T> *>(base_in),
       static_cast<const LatticeComplex<T> *>(subtract),
+      static_cast<LatticeComplex<T> *>(dst), scale, n_rhs,
+      static_cast<long long>(n_vec), lat_xyzt);
+  check_kernel_error<T>();
+}
+
+template <typename T>
+void clover_compact_multiply_subtract_batch(
+    const void *clover, const void *src, const void *sub, void *dst, T scale,
+    int n_rhs, int n_vec, int lat_xyzt, cudaStream_t stream) {
+  dim3 grid = clover_interleaved_grid<T>(lat_xyzt, n_rhs);
+  mrhs_clover_compact_multiply_subtract_batch<T><<<grid, 256, 0, stream>>>(
+      static_cast<const LatticeComplex<T> *>(clover),
+      static_cast<const LatticeComplex<T> *>(src),
+      static_cast<const LatticeComplex<T> *>(sub),
       static_cast<LatticeComplex<T> *>(dst), scale, n_rhs,
       static_cast<long long>(n_vec), lat_xyzt);
   check_kernel_error<T>();
@@ -517,15 +567,26 @@ void fine_dslash_batch_impl(
     const void *clover_oo, T kappa2, bool block_diagonal,
     LatticeComplex<T> *out, const LatticeComplex<T> *in,
     LatticeComplex<T> *ds0, LatticeComplex<T> *ds1, int n_rhs, int n_vec,
-    int lat_xyzt, cudaStream_t stream, HaloWorkspace<T> &halo) {
+    int lat_xyzt, cudaStream_t stream, HaloWorkspace<T> &halo,
+    bool compact_clover = false) {
   run_wilson_batch<T>(set, gauge, ds0, in, n_rhs,
                       set->device_params_even_no_dag, stream, halo);
-  clover_give_batch<T>(clover_ee_inv, ds0, ds0, n_rhs, n_vec, lat_xyzt,
-                       block_diagonal, stream);
+  if (compact_clover) {
+    clover_compact_give_batch<T>(clover_ee_inv, ds0, ds0, n_rhs, n_vec,
+                                 lat_xyzt, stream);
+  } else {
+    clover_give_batch<T>(clover_ee_inv, ds0, ds0, n_rhs, n_vec, lat_xyzt,
+                         block_diagonal, stream);
+  }
   run_wilson_batch<T>(set, gauge, ds1, ds0, n_rhs,
                       set->device_params_odd_no_dag, stream, halo);
-  clover_subtract_batch<T>(clover_oo, in, ds1, out, kappa2, n_rhs, n_vec,
-                           lat_xyzt, block_diagonal, stream);
+  if (compact_clover) {
+    clover_compact_multiply_subtract_batch<T>(
+        clover_oo, in, ds1, out, kappa2, n_rhs, n_vec, lat_xyzt, stream);
+  } else {
+    clover_subtract_batch<T>(clover_oo, in, ds1, out, kappa2, n_rhs, n_vec,
+                             lat_xyzt, block_diagonal, stream);
+  }
 }
 
 template <typename T>
@@ -537,11 +598,19 @@ void batch_dot_pair_device(LatticeComplex<T> *partials0,
                            const LatticeComplex<T> *b0,
                            const LatticeComplex<T> *b1, int n, int n_rhs,
                            int nblocks, cudaStream_t stream) {
-  dim3 grid(nblocks, n_rhs);
-  mrhs_dot_pair_batch_kernel<T><<<grid, 256, 0, stream>>>(
-      a, b0, b1, partials0, partials1, n, nblocks, n_rhs);
+  const int need_blocks = (n + 255) / 256;
+  int blocks = nblocks < need_blocks ? nblocks : need_blocks;
+  if (blocks < 1) blocks = 1;
+  dim3 grid(blocks, n_rhs);
+  if (b1 == a) {
+    mrhs_dot_pair_self_batch_kernel<T><<<grid, 256, 0, stream>>>(
+        a, b0, partials0, partials1, n, blocks, n_rhs);
+  } else {
+    mrhs_dot_pair_batch_kernel<T><<<grid, 256, 0, stream>>>(
+        a, b0, b1, partials0, partials1, n, blocks, n_rhs);
+  }
   mrhs_dot_pair_reduce_batch_kernel<T><<<n_rhs, 256, 0, stream>>>(
-      partials0, partials1, result0, result1, nblocks, n_rhs);
+      partials0, partials1, result0, result1, blocks, n_rhs);
   check_kernel_error<T>();
 }
 
@@ -557,11 +626,12 @@ void mr_steps_batch_typed(
     LatticeComplex<T> *dot_partials0, LatticeComplex<T> *dot_partials1,
     LatticeComplex<T> *dot_result0, LatticeComplex<T> *dot_result1,
     LatticeComplex<T> *alpha_dev, int steps, int n_rhs, int n_vec,
-    int lat_xyzt, cudaStream_t stream, HaloWorkspace<T> &halo) {
+    int lat_xyzt, cudaStream_t stream, HaloWorkspace<T> &halo,
+    bool compact_clover = false) {
   for (int k = 0; k < steps; ++k) {
     fine_dslash_batch_impl<T>(set, gauge, clover_ee_inv, clover_oo, kappa2,
                               block_diagonal, v, r, ds0, ds1, n_rhs, n_vec,
-                              lat_xyzt, stream, halo);
+                              lat_xyzt, stream, halo, compact_clover);
     // Device-side MR recurrence: local pair dot -> guarded alpha kernel ->
     // fused update.  No host round trip per step, matching the production
     // fine64_mr_inplace/mg_mr_give_alpha synchronization-free path.  The
@@ -570,10 +640,10 @@ void mr_steps_batch_typed(
                              dot_result1, v, r, v, n_vec, n_rhs, 256, stream);
     mrhs_mr_give_alpha_batch_kernel<T><<<1, 64, 0, stream>>>(
         dot_result0, dot_result1, alpha_dev, n_rhs);
-    dim3 grid(static_cast<unsigned int>((n_vec + 255) / 256),
+    dim3 grid(static_cast<unsigned int>((lat_xyzt + 255) / 256),
               static_cast<unsigned int>(n_rhs));
     mrhs_mr_update_batch_kernel<T><<<grid, 256, 0, stream>>>(
-        x, r, v, alpha_dev, n_rhs, static_cast<size_t>(n_vec));
+        x, r, v, alpha_dev, n_rhs, static_cast<long long>(n_vec), lat_xyzt);
     check_kernel_error<T>();
   }
   checkCudaErrors(cudaStreamSynchronize(stream));
@@ -608,11 +678,16 @@ struct BatchScratch {
   LatticeComplex<float> *f64_partials1 = nullptr;
   LatticeComplex<float> *f64_result0 = nullptr;
   LatticeComplex<float> *f64_result1 = nullptr;
+  LatticeComplex<T> *clover_compact_ee_inv = nullptr;
+  LatticeComplex<T> *clover_compact_oo = nullptr;
+  LatticeComplex<float> *f64_clover_compact_ee_inv = nullptr;
+  LatticeComplex<float> *f64_clover_compact_oo = nullptr;
   void *c_rhs = nullptr;
   void *c_sol = nullptr;
   void *c_state = nullptr;
   size_t c_bytes = 0;
   int nblocks = 256;
+  CoarseBatchHaloBase *coarse_halo[2] = {nullptr, nullptr};
 
   void alloc(int nr, size_t vec_n, size_t coarse_n, cudaStream_t st) {
     n_rhs = nr;
@@ -657,6 +732,18 @@ struct BatchScratch {
                       static_cast<size_t>(nr) * sizeof(LatticeComplex<float>));
     cuda_alloc<float>(reinterpret_cast<void **>(&f64_result1),
                       static_cast<size_t>(nr) * sizeof(LatticeComplex<float>));
+    const size_t compact_t_bytes = static_cast<size_t>(3) * vec_n *
+                                   sizeof(LatticeComplex<T>);
+    cuda_alloc<T>(reinterpret_cast<void **>(&clover_compact_ee_inv),
+                  compact_t_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&clover_compact_oo),
+                  compact_t_bytes);
+    const size_t compact_f_bytes = static_cast<size_t>(3) * vec_n *
+                                   sizeof(LatticeComplex<float>);
+    cuda_alloc<float>(reinterpret_cast<void **>(&f64_clover_compact_ee_inv),
+                      compact_f_bytes);
+    cuda_alloc<float>(reinterpret_cast<void **>(&f64_clover_compact_oo),
+                      compact_f_bytes);
     c_bytes = static_cast<size_t>(nr) * coarse_n *
               sizeof(LatticeComplex<double>);
     cuda_alloc<T>(&c_rhs, c_bytes);
@@ -682,9 +769,15 @@ struct BatchScratch {
     free_one(f64_ds1); free_one(f64_alpha_dev); free_one(f64_alpha2_dev);
     free_one(f64_partials0);
     free_one(f64_partials1); free_one(f64_result0); free_one(f64_result1);
+    free_one(clover_compact_ee_inv); free_one(clover_compact_oo);
+    free_one(f64_clover_compact_ee_inv); free_one(f64_clover_compact_oo);
     if (c_rhs != nullptr) { cudaFree(c_rhs); c_rhs = nullptr; }
     if (c_sol != nullptr) { cudaFree(c_sol); c_sol = nullptr; }
     if (c_state != nullptr) { cudaFree(c_state); c_state = nullptr; }
+    for (int i = 0; i < 2; ++i) {
+      delete coarse_halo[i];
+      coarse_halo[i] = nullptr;
+    }
     halo.free();
     halo64.free();
   }
@@ -730,14 +823,97 @@ void prolong_batch_typed(LatticeCloverMultigrid<T> &mg,
   check_kernel_error<T>();
 }
 
+template <typename T, typename U>
+void mixed_coarse_dslash_batch_typed(LatticeCloverMultigrid<T> &mg,
+                                     CoarseBatchHalo<U, T> *halo, int lev,
+                                     void *out_batch, const void *in_batch,
+                                     int n_rhs, size_t vec_stride,
+                                     cudaStream_t stream) {
+  const int E = mg.levels[lev].dof;
+  const int X = mg.levels[lev].X, Y = mg.levels[lev].Y;
+  const int Z = mg.levels[lev].Z, Lt = mg.levels[lev].Lt;
+  const int vol = X * Y * Z * Lt;
+  const int total_output = E * vol;
+  const long long vec_stride_ll = static_cast<long long>(vec_stride);
+  const long long halo_stride_ll =
+      static_cast<long long>(halo->halo_per_rhs);
+  const auto p0 = std::chrono::high_resolution_clock::now();
+  if (mg.mg_multi) {
+    halo->begin(const_cast<void *>(in_batch), n_rhs, stream);
+    constexpr int kRhsFused = 4;
+    const unsigned int rhs_chunks =
+        static_cast<unsigned int>((n_rhs + kRhsFused - 1) / kRhsFused);
+    if (qcu_mpi_overlap_enabled()) {
+      dim3 g_split(static_cast<unsigned int>((total_output + 63) / 64),
+                   rhs_chunks);
+      dim3 b_split(64, 8);
+      mrhs_coarse_dslash_wide_halo_batch_split4<U, kRhsFused>
+          <<<g_split, b_split, 0, stream>>>(
+              out_batch, in_batch, halo->device_halo(),
+              mg.sit_packed[lev - 1], mg.hop_nn[lev - 1],
+              mg.hop_diag[lev - 1], E, X, Y, Z, Lt,
+              mg.set_ptr->host_params[_GRID_X_],
+              mg.set_ptr->host_params[_GRID_Y_],
+              mg.set_ptr->host_params[_GRID_Z_],
+              mg.set_ptr->host_params[_GRID_T_], 0, vec_stride_ll,
+              halo_stride_ll, n_rhs);
+      checkCudaErrors(cudaGetLastError());
+      halo->finish(stream);
+      mrhs_coarse_dslash_wide_halo_batch_split4<U, kRhsFused>
+          <<<g_split, b_split, 0, stream>>>(
+              out_batch, in_batch, halo->device_halo(),
+              mg.sit_packed[lev - 1], mg.hop_nn[lev - 1],
+              mg.hop_diag[lev - 1], E, X, Y, Z, Lt,
+              mg.set_ptr->host_params[_GRID_X_],
+              mg.set_ptr->host_params[_GRID_Y_],
+              mg.set_ptr->host_params[_GRID_Z_],
+              mg.set_ptr->host_params[_GRID_T_], 1, vec_stride_ll,
+              halo_stride_ll, n_rhs);
+      checkCudaErrors(cudaGetLastError());
+    } else {
+      halo->finish(stream);
+      dim3 grid(static_cast<unsigned int>((total_output + 255) / 256),
+                rhs_chunks);
+      mrhs_coarse_dslash_wide_batch_plain4<U, kRhsFused>
+          <<<grid, 256, 0, stream>>>(
+              out_batch, in_batch, halo->device_halo(),
+              mg.sit_packed[lev - 1], mg.hop_nn[lev - 1],
+              mg.hop_diag[lev - 1], E, X, Y, Z, Lt,
+              mg.set_ptr->host_params[_GRID_X_],
+              mg.set_ptr->host_params[_GRID_Y_],
+              mg.set_ptr->host_params[_GRID_Z_],
+              mg.set_ptr->host_params[_GRID_T_], vec_stride_ll,
+              halo_stride_ll, n_rhs);
+      checkCudaErrors(cudaGetLastError());
+    }
+  } else {
+    constexpr int kRhsFused = 4;
+    const unsigned int rhs_chunks =
+        static_cast<unsigned int>((n_rhs + kRhsFused - 1) / kRhsFused);
+    dim3 grid(static_cast<unsigned int>((total_output + 255) / 256),
+              rhs_chunks);
+    mrhs_coarse_dslash_wide_batch_plain4<U, kRhsFused>
+        <<<grid, 256, 0, stream>>>(
+            out_batch, in_batch, nullptr, mg.sit_packed[lev - 1],
+            mg.hop_nn[lev - 1], mg.hop_diag[lev - 1], E, X, Y, Z, Lt, 1, 1,
+            1, 1, vec_stride_ll, halo_stride_ll, n_rhs);
+    checkCudaErrors(cudaGetLastError());
+  }
+  mg.prof_coarse_dslash_ms +=
+      std::chrono::duration<double, std::milli>(
+          std::chrono::high_resolution_clock::now() - p0)
+          .count();
+}
+
 // Batched fixed-iteration coarse BiCGStab for the two-level mixed hierarchy.
 // The production coarse solver runs coarse_max_iter=8 guarded BiCGStab steps
 // with a global dot per scalar.  This helper advances all n_rhs columns in
 // lockstep: one batched dot reduction per scalar for the whole tile, batched
-// vector updates, and existing single-RHS coarse dslash/halo per column (the
-// halo layout stay on the validated path).  Returns false on any breakdown or
-// unsupported configuration so the caller falls back to the original
-// per-RHS mixed_solve_typed loop without changing semantics.
+// vector/dslash updates, and one batched coarse halo exchange/wire message
+// per direction for all RHS columns.  The batched wide-stencil dslash keeps
+// the validated E_in summation and boundary filtering.  Returns false on any
+// breakdown or unsupported configuration so the caller falls back to the
+// original per-RHS mixed_solve_typed loop without changing semantics.
 template <typename T, typename U>
 bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
                               BatchScratch<T> &ws, int n_rhs,
@@ -777,7 +953,25 @@ bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
   LatticeComplex<U> *omega_dev = reinterpret_cast<LatticeComplex<U> *>(
       u_is_float ? static_cast<void *>(ws.f64_alpha2_dev)
                  : static_cast<void *>(ws.alpha2_dev));
+  CoarseBatchHaloBase *&halo_base = ws.coarse_halo[u_is_float ? 0 : 1];
+  if (halo_base == nullptr) halo_base = new CoarseBatchHalo<U, T>();
+  CoarseBatchHalo<U, T> *coarse_halo =
+      static_cast<CoarseBatchHalo<U, T> *>(halo_base);
+  coarse_halo->ensure(mg.set_ptr, mg.levels[1].dof, mg.levels[1].X,
+                      mg.levels[1].Y, mg.levels[1].Z, mg.levels[1].Lt,
+                      ws.n_rhs);
+  coarse_halo->set_profile(&mg.prof_halo_pack_ms, &mg.prof_halo_wait_ms);
   const size_t copy_bytes = elems * sizeof(LatticeComplex<U>);
+  const bool coarse_prof = std::getenv("PYQCU_MRHS_DEBUG") != nullptr;
+  const bool coarse_rank0 = mg.set_ptr != nullptr &&
+                            mg.set_ptr->host_params[_NODE_RANK_] == 0;
+  auto coarse_now = []() {
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  };
+  const double prof_t0 = coarse_now();
+  double prof_dslash = 0.0, prof_dots = 0.0, prof_vec = 0.0;
   checkCudaErrors(cudaMemsetAsync(x, 0, copy_bytes, stream));
   checkCudaErrors(cudaMemsetAsync(p, 0, copy_bytes, stream));
   checkCudaErrors(cudaMemsetAsync(v, 0, copy_bytes, stream));
@@ -788,20 +982,30 @@ bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
   checkCudaErrors(cudaMemcpyAsync(r_tilde, rhs, copy_bytes,
                                   cudaMemcpyDeviceToDevice, stream));
   std::vector<std::complex<U> > rhs_dot;
-  batch_dot_host<U>(partials0, result0, rhs, rhs, static_cast<int>(n_c),
-                    n_rhs, 256, stream, rhs_dot);
-  std::vector<U> rhs_norm(n_rhs), target(n_rhs), scale(n_rhs);
-  const U tol = mg.levels[1].tol > 0
-                    ? static_cast<U>(mg.levels[1].tol)
-                    : static_cast<U>(1e-3);
+  {
+    const double q0 = coarse_now();
+    batch_dot_host<U>(partials0, result0, rhs, rhs, static_cast<int>(n_c),
+                      n_rhs, 256, stream, rhs_dot);
+    prof_dots += coarse_now() - q0;
+  }
+  std::vector<U> scale(n_rhs, static_cast<U>(1));
+  std::vector<char> active(n_rhs, 0);
+  bool any_initial = false;
   for (int b = 0; b < n_rhs; ++b) {
     const U rhs2 = rhs_dot[b].real();
     if (!std::isfinite(static_cast<double>(rhs2)) ||
-        rhs2 <= static_cast<U>(1e-60))
+        rhs2 < static_cast<U>(0))
       return false;
-    rhs_norm[b] = std::sqrt(rhs2);
-    target[b] = tol * rhs_norm[b];
-    scale[b] = rhs2 > static_cast<U>(1) ? rhs2 : static_cast<U>(1);
+    if (rhs2 > static_cast<U>(1e-60)) {
+      scale[b] = rhs2 > static_cast<U>(1) ? rhs2 : static_cast<U>(1);
+      active[b] = 1;
+      any_initial = true;
+    }
+  }
+  if (!any_initial) {
+    checkCudaErrors(cudaMemcpyAsync(sol, x, copy_bytes,
+                                    cudaMemcpyDeviceToDevice, stream));
+    return true;
   }
   std::vector<std::complex<U> > rho_prev(n_rhs, std::complex<U>(1, 0));
   std::vector<std::complex<U> > alpha(n_rhs, std::complex<U>(1, 0));
@@ -811,96 +1015,218 @@ bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
     return std::isfinite(static_cast<double>(z.real())) &&
            std::isfinite(static_cast<double>(z.imag()));
   };
+  int completed_iters = 0;
   for (int it = 0; it < max_iter; ++it) {
-    // rho = <r_tilde, r>
-    batch_dot_host<U>(partials0, result0, r_tilde, r,
-                      static_cast<int>(n_c), n_rhs, 256, stream, rho);
-    std::vector<std::complex<U> > beta(n_rhs), neg_beta_omega(n_rhs);
-    for (int b = 0; b < n_rhs; ++b) {
-      if (!finite_c(rho[b]) ||
-          std::abs(rho[b]) <=
-              static_cast<U>(1e-13) * scale[b] ||
-          std::abs(rho_prev[b]) <=
-              static_cast<U>(1e-13) * scale[b] ||
-          std::abs(omega[b]) <= static_cast<U>(1e-30))
-        return false;
-      beta[b] = (rho[b] / rho_prev[b]) * (alpha[b] / omega[b]);
-      neg_beta_omega[b] = -beta[b] * omega[b];
-      if (!finite_c(beta[b]) || !finite_c(neg_beta_omega[b])) return false;
+    completed_iters = it + 1;
+    // rho = <r_tilde, r> and norm2 = <r, r> in one batched reduction: the
+    // shadow-residual reset below reuses norm2 instead of an extra host dot.
+    std::vector<std::complex<U> > norm2;
+    {
+      const double q0 = coarse_now();
+      batch_dot_two_host<U>(partials0, partials1, result0, result1, r_tilde,
+                            r, r, r, static_cast<int>(n_c), n_rhs, 256,
+                            stream, rho, norm2);
+      prof_dots += coarse_now() - q0;
     }
-    // p_new = r + beta*(p - omega*v)
-    checkCudaErrors(cudaMemcpyAsync(t, p, copy_bytes,
-                                    cudaMemcpyDeviceToDevice, stream));
-    checkCudaErrors(cudaMemcpyAsync(p, r, copy_bytes,
-                                    cudaMemcpyDeviceToDevice, stream));
-    launch_upload_alpha<U>(alpha_dev, beta, stream);
-    launch_axpy_batch<U>(p, t, alpha_dev, n_rhs, n_c, stream);
-    launch_upload_alpha<U>(omega_dev, neg_beta_omega, stream);
-    launch_axpy_batch<U>(p, v, omega_dev, n_rhs, n_c, stream);
-    // v = A_c p (validated per-column dslash/halo path)
+    std::vector<std::complex<U> > beta(n_rhs, std::complex<U>(0, 0));
+    std::vector<std::complex<U> > neg_beta_omega(n_rhs,
+                                                 std::complex<U>(0, 0));
+    bool any_active = false;
     for (int b = 0; b < n_rhs; ++b) {
-      mg.template mixed_coarse_dslash_typed<U>(
-          1, static_cast<void *>(v + static_cast<size_t>(b) * n_c),
-          static_cast<void *>(p + static_cast<size_t>(b) * n_c));
+      if (!active[b]) {
+        beta[b] = std::complex<U>(0, 0);
+        neg_beta_omega[b] = std::complex<U>(0, 0);
+        alpha[b] = std::complex<U>(0, 0);
+        omega[b] = std::complex<U>(0, 0);
+        continue;
+      }
+      const bool need_reset =
+          !finite_c(rho[b]) ||
+          std::abs(rho[b]) <= static_cast<U>(1e-13) * scale[b] ||
+          std::abs(rho_prev[b]) <= static_cast<U>(1e-13) * scale[b] ||
+          std::abs(omega[b]) <= static_cast<U>(1e-30);
+      if (need_reset) {
+        // Mirrors mixed_solve_typed: reset the shadow residual/state and
+        // restart from the current residual instead of failing the tile.
+        const U n2 = norm2[b].real();
+        if (!finite_c(norm2[b]) || n2 <= static_cast<U>(1e-30)) {
+          active[b] = 0;
+          continue;
+        }
+        const size_t off = static_cast<size_t>(b) * n_c;
+        checkCudaErrors(cudaMemcpyAsync(
+            r_tilde + off, r + off,
+            n_c * sizeof(LatticeComplex<U>),
+            cudaMemcpyDeviceToDevice, stream));
+        checkCudaErrors(cudaMemsetAsync(p + off, 0,
+                                        n_c * sizeof(LatticeComplex<U>),
+                                        stream));
+        checkCudaErrors(cudaMemsetAsync(v + off, 0,
+                                        n_c * sizeof(LatticeComplex<U>),
+                                        stream));
+        rho[b] = norm2[b];
+        rho_prev[b] = std::complex<U>(1, 0);
+        alpha[b] = std::complex<U>(1, 0);
+        omega[b] = std::complex<U>(1, 0);
+      }
+      if (!finite_c(rho[b]) ||
+          std::abs(rho[b]) <= static_cast<U>(1e-30) ||
+          !finite_c(rho_prev[b]) || !finite_c(alpha[b]) ||
+          !finite_c(omega[b])) {
+        active[b] = 0;
+        continue;
+      }
+      beta[b] = (rho[b] / rho_prev[b]) * (alpha[b] / omega[b]);
+      if (!finite_c(beta[b])) {
+        active[b] = 0;
+        continue;
+      }
+      neg_beta_omega[b] = -beta[b] * omega[b];
+      if (!finite_c(neg_beta_omega[b])) {
+        active[b] = 0;
+        beta[b] = std::complex<U>(0, 0);
+        neg_beta_omega[b] = std::complex<U>(0, 0);
+        continue;
+      }
+      any_active = true;
+    }
+    if (!any_active) break;
+    {
+      const double qv0 = coarse_now();
+      checkCudaErrors(cudaMemcpyAsync(t, p, copy_bytes,
+                                      cudaMemcpyDeviceToDevice, stream));
+      checkCudaErrors(cudaMemcpyAsync(p, r, copy_bytes,
+                                      cudaMemcpyDeviceToDevice, stream));
+      launch_upload_alpha<U>(alpha_dev, beta, stream);
+      launch_axpy_batch<U>(p, t, alpha_dev, n_rhs, n_c, stream);
+      launch_upload_alpha<U>(omega_dev, neg_beta_omega, stream);
+      launch_axpy_batch<U>(p, v, omega_dev, n_rhs, n_c, stream);
+      prof_vec += coarse_now() - qv0;
+    }
+    {
+      const double q0 = coarse_now();
+      mixed_coarse_dslash_batch_typed<T, U>(
+          mg, coarse_halo, 1, static_cast<void *>(v),
+          static_cast<const void *>(p), n_rhs, n_c, stream);
+      checkCudaErrors(cudaGetLastError());
+      prof_dslash += coarse_now() - q0;
     }
     std::vector<std::complex<U> > denom;
-    batch_dot_host<U>(partials0, result0, r_tilde, v,
-                      static_cast<int>(n_c), n_rhs, 256, stream, denom);
-    std::vector<std::complex<U> > neg_alpha(n_rhs);
+    {
+      const double q0 = coarse_now();
+      batch_dot_host<U>(partials0, result0, r_tilde, v,
+                        static_cast<int>(n_c), n_rhs, 256, stream, denom);
+      prof_dots += coarse_now() - q0;
+    }
+    std::vector<std::complex<U> > neg_alpha(n_rhs, std::complex<U>(0, 0));
     for (int b = 0; b < n_rhs; ++b) {
+      if (!active[b]) {
+        alpha[b] = std::complex<U>(0, 0);
+        neg_alpha[b] = std::complex<U>(0, 0);
+        continue;
+      }
       if (!finite_c(denom[b]) ||
-          std::abs(denom[b]) <= static_cast<U>(1e-30))
-        return false;
+          std::abs(denom[b]) <= static_cast<U>(1e-30)) {
+        active[b] = 0;
+        alpha[b] = std::complex<U>(0, 0);
+        neg_alpha[b] = std::complex<U>(0, 0);
+        continue;
+      }
       alpha[b] = rho[b] / denom[b];
-      if (!finite_c(alpha[b])) return false;
+      if (!finite_c(alpha[b])) {
+        active[b] = 0;
+        alpha[b] = std::complex<U>(0, 0);
+        neg_alpha[b] = std::complex<U>(0, 0);
+        continue;
+      }
       neg_alpha[b] = -alpha[b];
     }
-    // s = r - alpha*v
-    checkCudaErrors(cudaMemcpyAsync(s, r, copy_bytes,
-                                    cudaMemcpyDeviceToDevice, stream));
-    launch_upload_alpha<U>(omega_dev, neg_alpha, stream);
-    launch_axpy_batch<U>(s, v, omega_dev, n_rhs, n_c, stream);
-    // t = A_c s (x += alpha*p is combined with omega*s below)
-    for (int b = 0; b < n_rhs; ++b) {
-      mg.template mixed_coarse_dslash_typed<U>(
-          1, static_cast<void *>(t + static_cast<size_t>(b) * n_c),
-          static_cast<void *>(s + static_cast<size_t>(b) * n_c));
+    {
+      const double qv1 = coarse_now();
+      checkCudaErrors(cudaMemcpyAsync(s, r, copy_bytes,
+                                      cudaMemcpyDeviceToDevice, stream));
+      launch_upload_alpha<U>(omega_dev, neg_alpha, stream);
+      launch_axpy_batch<U>(s, v, omega_dev, n_rhs, n_c, stream);
+      prof_vec += coarse_now() - qv1;
+    }
+    {
+      const double q0 = coarse_now();
+      mixed_coarse_dslash_batch_typed<T, U>(
+          mg, coarse_halo, 1, static_cast<void *>(t),
+          static_cast<const void *>(s), n_rhs, n_c, stream);
+      checkCudaErrors(cudaGetLastError());
+      prof_dslash += coarse_now() - q0;
     }
     std::vector<std::complex<U> > ts, tt;
-    batch_dot_pair_host<U>(partials0, partials1, result0, result1, t, s, t,
-                           static_cast<int>(n_c), n_rhs, 256, stream, ts,
-                           tt, true);
-    std::vector<std::complex<U> > next_omega(n_rhs);
+    {
+      const double q0 = coarse_now();
+      batch_dot_pair_host<U>(partials0, partials1, result0, result1, t, s, t,
+                             static_cast<int>(n_c), n_rhs, 256, stream, ts,
+                             tt, true);
+      prof_dots += coarse_now() - q0;
+    }
+    std::vector<std::complex<U> > next_omega(n_rhs,
+                                              std::complex<U>(0, 0));
+    bool any_after = false;
     for (int b = 0; b < n_rhs; ++b) {
-      if (!finite_c(tt[b]) || std::abs(tt[b]) <= static_cast<U>(1e-30))
-        return false;
+      if (!active[b]) {
+        omega[b] = std::complex<U>(0, 0);
+        continue;
+      }
+      if (!finite_c(ts[b]) || !finite_c(tt[b]) ||
+          std::abs(tt[b]) <= static_cast<U>(1e-30)) {
+        // Preserve x += alpha*p (applied below) and stop this column.
+        active[b] = 0;
+        omega[b] = std::complex<U>(0, 0);
+        continue;
+      }
       next_omega[b] = ts[b] / tt[b];
-      if (!finite_c(next_omega[b])) return false;
+      if (!finite_c(next_omega[b])) {
+        active[b] = 0;
+        omega[b] = std::complex<U>(0, 0);
+        continue;
+      }
       omega[b] = next_omega[b];
       rho_prev[b] = rho[b];
+      any_after = true;
     }
-    // x += omega*s; r = s - omega*t
-    launch_upload_alpha<U>(alpha_dev, alpha, stream);
-    launch_upload_alpha<U>(omega_dev, omega, stream);
-    dim3 grid(static_cast<unsigned int>((n_c + 255) / 256),
-              static_cast<unsigned int>(n_rhs));
-    mrhs_coarse_update_batch_kernel<U><<<grid, 256, 0, stream>>>(
-        x, r, p, s, t, alpha_dev, omega_dev, n_rhs, n_c);
-    check_kernel_error<U>();
+    {
+      const double qv2 = coarse_now();
+      launch_upload_alpha<U>(alpha_dev, alpha, stream);
+      launch_upload_alpha<U>(omega_dev, omega, stream);
+      dim3 grid(static_cast<unsigned int>((n_c + 255) / 256),
+                static_cast<unsigned int>(n_rhs));
+      mrhs_coarse_update_batch_kernel<U><<<grid, 256, 0, stream>>>(
+          x, r, p, s, t, alpha_dev, omega_dev, n_rhs, n_c);
+      check_kernel_error<U>();
+      prof_vec += coarse_now() - qv2;
+    }
+    if (!any_after) break;
   }
   checkCudaErrors(cudaMemcpyAsync(sol, x, copy_bytes,
                                   cudaMemcpyDeviceToDevice, stream));
+  if (coarse_prof && coarse_rank0) {
+    const double total = coarse_now() - prof_t0;
+    const double other = total - prof_dslash - prof_dots - prof_vec;
+    std::fprintf(stderr,
+                 "PYQCU_MG_COARSE_PROFILE B=%d iters=%d total=%.1f "
+                 "dslash=%.1f dots=%.1f vec=%.1f other=%.1f\n",
+                 n_rhs, completed_iters, total, prof_dslash, prof_dots,
+                 prof_vec, other);
+    std::fflush(stderr);
+  }
   return true;
 }
 
 // Batched two-level mixed-precision Legacy-MG V-cycle preconditioner for the
 // production configuration (PYQCU_MG_COARSE_C64=1 with optional fine64).
 // Fine smoothing, residual computations and the final post-smoothing run as
-// fused multi-RHS kernels.  The tiny coarsest operator is still solved by the
-// existing validated mixed_solve_typed per active RHS on the shared coarse
-// state so that its coarse halo layout and guarded BiCGStab semantics remain
-// identical; that coarse solve is O(E*Xc*Yc*Zc*Tc) and is not the fine-level
-// hot kernel.  The report records this scope explicitly.
+// fused multi-RHS kernels (compact block-diagonal Clover when applicable).
+// The coarsest operator is advanced in lockstep by a batched BiCGStab whose
+// batched dots/vector updates and wide-stencil dslash with one batched coarse
+// halo exchange per direction cover all RHS columns; a scalar breakdown falls
+// back to the existing validated mixed_solve_typed loop without changing
+// semantics.  The report records this scope explicitly.
 template <typename T>
 void apply_mg_prec_batch_impl(LatticeCloverMultigrid<T> &mg,
                               BatchScratch<T> &ws, LatticeComplex<T> *out,
@@ -943,11 +1269,16 @@ void apply_mg_prec_batch_impl(LatticeCloverMultigrid<T> &mg,
       cast_batch<float>(ws.f64_r, reinterpret_cast<const LatticeComplex<double> *>(in),
                         total, stream);
       mr_steps_batch_typed<float>(
-          mg.fine64_set, mg.fine64_gauge, mg.fine64_ee_inv.clover,
-          mg.fine64_oo.clover, static_cast<float>(kappa2), true, ws.f64_x,
+          mg.fine64_set, mg.fine64_gauge,
+          mg.fine_clover_block_diagonal_ ? ws.f64_clover_compact_ee_inv
+                                         : mg.fine64_ee_inv.clover,
+          mg.fine_clover_block_diagonal_ ? ws.f64_clover_compact_oo
+                                         : mg.fine64_oo.clover,
+          static_cast<float>(kappa2), true, ws.f64_x,
           ws.f64_r, ws.f64_v, ws.f64_ds0, ws.f64_ds1, ws.f64_partials0,
           ws.f64_partials1, ws.f64_result0, ws.f64_result1,
-          ws.f64_alpha_dev, mu_pre, n_rhs, n_vec, lat_xyzt, stream, ws.halo64);
+          ws.f64_alpha_dev, mu_pre, n_rhs, n_vec, lat_xyzt, stream, ws.halo64,
+          mg.fine_clover_block_diagonal_);
       cast_batch_to128<float>(out,
                           reinterpret_cast<const LatticeComplex<float> *>(ws.f64_x),
                           total, stream);
@@ -956,12 +1287,15 @@ void apply_mg_prec_batch_impl(LatticeCloverMultigrid<T> &mg,
                           total, stream);
     } else {
       mr_steps_batch_typed<T>(
-          mg.set_ptr, mg.gauge, mg.clover_dslash_ee_inv.clover,
-          mg.clover_dslash_oo.clover, kappa2,
-          mg.fine_clover_block_diagonal_, out, ws.prec_res, ws.prec_corr,
-          ws.ds0, ws.ds1, ws.dot_partials0, ws.dot_partials1,
+          mg.set_ptr, mg.gauge,
+          mg.fine_clover_block_diagonal_ ? ws.clover_compact_ee_inv
+                                         : mg.clover_dslash_ee_inv.clover,
+          mg.fine_clover_block_diagonal_ ? ws.clover_compact_oo
+                                         : mg.clover_dslash_oo.clover,
+          kappa2, mg.fine_clover_block_diagonal_, out, ws.prec_res,
+          ws.prec_corr, ws.ds0, ws.ds1, ws.dot_partials0, ws.dot_partials1,
           ws.dot_result0, ws.dot_result1, ws.alpha_dev, mu_pre, n_rhs,
-          n_vec, lat_xyzt, stream, ws.halo);
+          n_vec, lat_xyzt, stream, ws.halo, mg.fine_clover_block_diagonal_);
     }
   }
 
@@ -1039,10 +1373,14 @@ void apply_mg_prec_batch_impl(LatticeCloverMultigrid<T> &mg,
   }
   // r = in - S*out, then post-smooth on out with residual r.
   fine_dslash_batch_impl<T>(
-      mg.set_ptr, mg.gauge, mg.clover_dslash_ee_inv.clover,
-      mg.clover_dslash_oo.clover, kappa2, mg.fine_clover_block_diagonal_,
-      ws.prec_corr, out, ws.ds0, ws.ds1, n_rhs, n_vec, lat_xyzt, stream,
-      ws.halo);
+      mg.set_ptr, mg.gauge,
+      mg.fine_clover_block_diagonal_ ? ws.clover_compact_ee_inv
+                                     : mg.clover_dslash_ee_inv.clover,
+      mg.fine_clover_block_diagonal_ ? ws.clover_compact_oo
+                                     : mg.clover_dslash_oo.clover,
+      kappa2, mg.fine_clover_block_diagonal_, ws.prec_corr, out, ws.ds0,
+      ws.ds1, n_rhs, n_vec, lat_xyzt, stream, ws.halo,
+      mg.fine_clover_block_diagonal_);
   {
     int blocks = static_cast<int>((total + 255) / 256);
     if (blocks > 65535) blocks = 65535;
@@ -1059,23 +1397,30 @@ void apply_mg_prec_batch_impl(LatticeCloverMultigrid<T> &mg,
       cast_batch<float>(ws.f64_r, reinterpret_cast<const LatticeComplex<double> *>(ws.prec_res),
                         total, stream);
       mr_steps_batch_typed<float>(
-          mg.fine64_set, mg.fine64_gauge, mg.fine64_ee_inv.clover,
-          mg.fine64_oo.clover, static_cast<float>(kappa2), true, ws.f64_x,
+          mg.fine64_set, mg.fine64_gauge,
+          mg.fine_clover_block_diagonal_ ? ws.f64_clover_compact_ee_inv
+                                         : mg.fine64_ee_inv.clover,
+          mg.fine_clover_block_diagonal_ ? ws.f64_clover_compact_oo
+                                         : mg.fine64_oo.clover,
+          static_cast<float>(kappa2), true, ws.f64_x,
           ws.f64_r, ws.f64_v, ws.f64_ds0, ws.f64_ds1, ws.f64_partials0,
           ws.f64_partials1, ws.f64_result0, ws.f64_result1,
           ws.f64_alpha_dev, mu_post, n_rhs, n_vec, lat_xyzt, stream,
-          ws.halo64);
+          ws.halo64, mg.fine_clover_block_diagonal_);
       cast_batch_to128<float>(out,
                           reinterpret_cast<const LatticeComplex<float> *>(ws.f64_x),
                           total, stream);
     } else {
       mr_steps_batch_typed<T>(
-          mg.set_ptr, mg.gauge, mg.clover_dslash_ee_inv.clover,
-          mg.clover_dslash_oo.clover, kappa2,
-          mg.fine_clover_block_diagonal_, out, ws.prec_res, ws.prec_corr,
-          ws.ds0, ws.ds1, ws.dot_partials0, ws.dot_partials1,
+          mg.set_ptr, mg.gauge,
+          mg.fine_clover_block_diagonal_ ? ws.clover_compact_ee_inv
+                                         : mg.clover_dslash_ee_inv.clover,
+          mg.fine_clover_block_diagonal_ ? ws.clover_compact_oo
+                                         : mg.clover_dslash_oo.clover,
+          kappa2, mg.fine_clover_block_diagonal_, out, ws.prec_res,
+          ws.prec_corr, ws.ds0, ws.ds1, ws.dot_partials0, ws.dot_partials1,
           ws.dot_result0, ws.dot_result1, ws.alpha_dev, mu_post, n_rhs,
-          n_vec, lat_xyzt, stream, ws.halo);
+          n_vec, lat_xyzt, stream, ws.halo, mg.fine_clover_block_diagonal_);
     }
   }
   checkCudaErrors(cudaStreamSynchronize(stream));
@@ -1164,6 +1509,27 @@ void qcu::LatticeCloverMultigrid<T>::run_multi_rhs(
   const int Bmax = std::min(tile, n_rhs);
   BatchScratch<T> ws;
   ws.alloc(Bmax, static_cast<size_t>(n), static_cast<size_t>(n_c), stream);
+  if (fine_clover_block_diagonal_) {
+    pack_clover_compact<T, T><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                                 stream>>>(
+        clover_dslash_ee_inv.clover, ws.clover_compact_ee_inv,
+        set_ptr->device_params);
+    pack_clover_compact<T, T><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                                 stream>>>(
+        clover_dslash_oo.clover, ws.clover_compact_oo,
+        set_ptr->device_params);
+    if (fine64_enabled) {
+      pack_clover_compact<float, float>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+              fine64_ee_inv.clover, ws.f64_clover_compact_ee_inv,
+              set_ptr->device_params);
+      pack_clover_compact<float, float>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+              fine64_oo.clover, ws.f64_clover_compact_oo,
+              set_ptr->device_params);
+    }
+    check_kernel_error<T>();
+  }
   const size_t bmax_elems = static_cast<size_t>(Bmax) *
                             static_cast<size_t>(n);
   LatticeComplex<T> *rhs_all = nullptr;
@@ -1282,9 +1648,14 @@ void qcu::LatticeCloverMultigrid<T>::run_multi_rhs(
       if (restart > 0) {
         // r = rhs - S*x; S is the fine Schur operator.
         fine_dslash_batch_impl<T>(
-            set_ptr, gauge, clover_dslash_ee_inv.clover, clover_dslash_oo.clover,
+            set_ptr, gauge,
+            fine_clover_block_diagonal_ ? ws.clover_compact_ee_inv
+                                        : clover_dslash_ee_inv.clover,
+            fine_clover_block_diagonal_ ? ws.clover_compact_oo
+                                        : clover_dslash_oo.clover,
             kappa2, fine_clover_block_diagonal_, ws.prec_corr, x, ws.ds0,
-            ws.ds1, B, n, lat_xyzt, stream, ws.halo);
+            ws.ds1, B, n, lat_xyzt, stream, ws.halo,
+            fine_clover_block_diagonal_);
         int blocks = static_cast<int>((b_elems + 255) / 256);
         if (blocks > 65535) blocks = 65535;
         mrhs_axpy_diff_batch_kernel<T><<<blocks, 256, 0, stream>>>(
@@ -1407,9 +1778,13 @@ void qcu::LatticeCloverMultigrid<T>::run_multi_rhs(
           }
         }
         fine_dslash_batch_impl<T>(
-            set_ptr, gauge, clover_dslash_ee_inv.clover, clover_dslash_oo.clover,
+            set_ptr, gauge,
+            fine_clover_block_diagonal_ ? ws.clover_compact_ee_inv
+                                        : clover_dslash_ee_inv.clover,
+            fine_clover_block_diagonal_ ? ws.clover_compact_oo
+                                        : clover_dslash_oo.clover,
             kappa2, fine_clover_block_diagonal_, w, Zj, ws.ds0, ws.ds1, B, n,
-            lat_xyzt, stream, ws.halo);
+            lat_xyzt, stream, ws.halo, fine_clover_block_diagonal_);
         for (int i = 0; i <= j; ++i) {
           LatticeComplex<T> *Vi = V + static_cast<size_t>(i) * b_elems;
           std::vector<std::complex<T> > h;
@@ -2063,10 +2438,11 @@ void run_clover_bistabcg_multi_rhs(
         upload_scalar_async(host_beta, beta_dev, beta, B);
         upload_scalar_async(host_omega, omega_dev, omega_up, B);
         {
-          dim3 grid(static_cast<unsigned int>((n + 255) / 256),
+          dim3 grid(static_cast<unsigned int>((lat_xyzt + 255) / 256),
                     static_cast<unsigned int>(B));
           mrhs_bicgstab_p_batch_kernel<T><<<grid, 256, 0, stream>>>(
-              p, r, v, beta_dev, omega_dev, B, static_cast<size_t>(n));
+              p, r, v, beta_dev, omega_dev, B, static_cast<long long>(n),
+              lat_xyzt);
           check_kernel_error<T>();
         }
         bistabcg_apply_m_batch<T>(
@@ -2120,10 +2496,10 @@ void run_clover_bistabcg_multi_rhs(
         }
         upload_scalar_async(host_alpha, alpha_dev, alpha_up, B);
         {
-          dim3 grid(static_cast<unsigned int>((n + 255) / 256),
+          dim3 grid(static_cast<unsigned int>((lat_xyzt + 255) / 256),
                     static_cast<unsigned int>(B));
           mrhs_bicgstab_s_batch_kernel<T><<<grid, 256, 0, stream>>>(
-              s, r, v, alpha_dev, B, static_cast<size_t>(n));
+              s, r, v, alpha_dev, B, static_cast<long long>(n), lat_xyzt);
           check_kernel_error<T>();
         }
         bistabcg_apply_m_batch<T>(
@@ -2150,11 +2526,11 @@ void run_clover_bistabcg_multi_rhs(
         }
         upload_scalar_async(host_omega, omega_dev, omega_up, B);
         {
-          dim3 grid(static_cast<unsigned int>((n + 255) / 256),
+          dim3 grid(static_cast<unsigned int>((lat_xyzt + 255) / 256),
                     static_cast<unsigned int>(B));
           mrhs_bicgstab_rx_batch_kernel<T><<<grid, 256, 0, stream>>>(
               r, x, p, s, t, alpha_dev, omega_dev, B,
-              static_cast<size_t>(n));
+              static_cast<long long>(n), lat_xyzt);
           check_kernel_error<T>();
         }
         for (int b = 0; b < B; ++b) {

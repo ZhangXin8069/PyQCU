@@ -43,8 +43,9 @@
   `LatticeCloverMultigrid` 对象，c128 两层混合层级（`PYQCU_MG_COARSE_C64=1`）
   的 `batch>1` 组走 CUDA-only `applyCloverMultigridMultiRhsQcu` 融合多右端入口：
   每个原生 tile（默认 `PYQCU_MRHS_TILE=4`）用融合 Wilson/Clover/fine64-MR/
-  FGMRES/向量/点积内核一次求解多个 RHS，粗层仍按活跃 RHS 调用既有
-  `mixed_solve_typed`；`last_report` 记 `native_multi_rhs_kernel=True`、
+  FGMRES/向量/点积、批量 Wilson halo send/recv、compact 块对角 Clover 与批量
+  带保护粗层 BiCGStab（批量点积/向量/宽 stencil dslash/批量 halo）一次求解多个 RHS；
+  `last_report` 记 `native_multi_rhs_kernel=True`、
   `batch_kernel_granularity="fused_multi_rhs_kernel"`、`native_rhs_tile` 与
   `native_multi_rhs_scope`。`PYQCU_MRHS_FUSED=0` 或不支持配置回退逐源
   `applyCloverMultigridGroupSolveQcu`（`native_multi_rhs_kernel=False`、
@@ -166,8 +167,23 @@ python refer/huzc/runs/compare_quda_qcu_cpu.py \
   L24 batch=12 比 batch=1 solve 合计少 9.81 s（约 6.5%）来自对象/session
   生命周期开销，不是融合内核加速。2026-12-21 05:xx 已新增并接入真实融合
   多右端内核 `applyCloverMultigridMultiRhsQcu`（fine Wilson/Clover、fine64 MR、
-  FGMRES/向量/点积按 tile 融合；粗层逐 RHS，scope 如实记录）；融合路径的 L24
+  FGMRES/向量/点积按 tile 融合；早期版本粗层逐 RHS，已由后续补全取代）；融合路径的 L24
   实测与旧基线比较见 `logs/v20261221.txt` 与 `skills/pyqcu-env-ac9r/SKILL.md`。
+- **2026-12-21 融合内核补全最终实测（库 `1f64cd47…`）**：批量粗层 BiCGStab
+  修复小 rho 回退后真正执行（批量 dslash/halo/dots/向量）；批量 halo
+  send/recv 覆盖细层 Wilson；compact 块对角 Clover 接入 MG fine/fine64；
+  `#pragma optimize(5)` 置前与 unroll 修复 fused 内核代码生成。L24 2-DCU t0
+  （12 single-component point sources，固定 LIME cfg9950）：MG mu10 b4 solve
+  **22.110 s**（旧 26.109 s，-15.3%，iters 33–35，residual 3.92e-9–5.16e-9
+  PASS，job 76267676，Elapsed 2:16）；完整 48-source 4 片 MG mu10 b12 solve
+  21.658/22.427/22.647/22.040 s 合计 **88.771 s**（旧同配置 105.015 s，
+  **-15.5%**，job 76267917，Elapsed 3:25，iters 33–37，residual
+  3.60e-9–5.59e-9 PASS）；standalone fused b4 t0 solve **66.495 s**（旧 fused
+  81.505 s，-18.4%，旧非融合 71.292 s，job 76267765，Elapsed 1:28，iters
+  571–729，residual 6.17e-9–9.19e-9 PASS）；完整 48-source 4 片 standalone
+  fused b4 solve 66.553/67.479/66.937/67.398 s 合计 **268.368 s**（job
+  76268052，Elapsed 4:51，旧非融合完整 282.185 s，-4.9%）。2-rank/4-rank 多轴
+  smoke 与 standalone smoke PASS。
 - **2026-12-21 融合多右端内核实现与 L24 实测（历史 v9，库 `b24c…`）**：
   - 代码：CUDA-only `applyCloverMultigridMultiRhsQcu`（`mrhs_multigrid.cu` +
     `lattice_clover_mrhs_kernels.h`/`_ext.h`，库 sha256

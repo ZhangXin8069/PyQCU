@@ -7,30 +7,37 @@
 namespace qcu {
 template <typename T>
 __global__ void mrhs_clover_give_batch(
-    const void *device_clover, const void *device_src, void *device_dest,
-    int n_rhs, long long vec_stride, int lat_xyzt, bool block_diagonal) {
-  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    const void *__restrict__ device_clover, const void *device_src,
+    void *device_dest, int n_rhs, long long vec_stride, int lat_xyzt,
+    bool block_diagonal) {
+  if (n_rhs <= 0 || static_cast<int>(blockDim.x) < n_rhs) return;
+  const int sites_per_block = static_cast<int>(blockDim.x) / n_rhs;
+  if (sites_per_block <= 0 ||
+      static_cast<int>(threadIdx.x) >= sites_per_block * n_rhs)
+    return;
+  const int b = static_cast<int>(threadIdx.x) % n_rhs;
+  const int idx = static_cast<int>(blockIdx.x) * sites_per_block +
+                  static_cast<int>(threadIdx.x) / n_rhs;
   if (idx >= lat_xyzt) return;
   const LatticeComplex<T> *clover =
       static_cast<const LatticeComplex<T> *>(device_clover) + idx;
-  for (int b = 0; b < n_rhs; ++b) {
-    const size_t base = static_cast<size_t>(b) *
-                        static_cast<size_t>(vec_stride);
-    const LatticeComplex<T> *src =
-        static_cast<const LatticeComplex<T> *>(device_src) + base;
-    LatticeComplex<T> *dst =
-        static_cast<LatticeComplex<T> *>(device_dest) + base;
-    LatticeComplex<T> s[_LAT_SC_];
-    for (int i = 0; i < _LAT_SC_; ++i) s[i] = src[i * lat_xyzt + idx];
-    for (int row = 0; row < _LAT_SC_; ++row) {
-      const int begin = block_diagonal ? (row / 6) * 6 : 0;
-      const int end = block_diagonal ? begin + 6 : _LAT_SC_;
-      LatticeComplex<T> value(0.0, 0.0);
-      for (int col = begin; col < end; ++col) {
-        value += clover[(row * _LAT_SC_ + col) * lat_xyzt] * s[col];
-      }
-      dst[row * lat_xyzt + idx] = value;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride);
+  const LatticeComplex<T> *src =
+      static_cast<const LatticeComplex<T> *>(device_src) + base;
+  LatticeComplex<T> *dst = static_cast<LatticeComplex<T> *>(device_dest) + base;
+  LatticeComplex<T> s[_LAT_SC_];
+#pragma unroll
+  for (int i = 0; i < _LAT_SC_; ++i) s[i] = src[i * lat_xyzt + idx];
+#pragma unroll
+  for (int row = 0; row < _LAT_SC_; ++row) {
+    const int begin = block_diagonal ? (row / 6) * 6 : 0;
+    const int end = block_diagonal ? begin + 6 : _LAT_SC_;
+    LatticeComplex<T> value(0.0, 0.0);
+    for (int col = begin; col < end; ++col) {
+      value += clover[(row * _LAT_SC_ + col) * lat_xyzt] * s[col];
     }
+    dst[row * lat_xyzt + idx] = value;
   }
 }
 
@@ -41,31 +48,36 @@ __global__ void mrhs_clover_subtract_batch(
     const void *device_clover, const void *device_src,
     const void *device_subtract, void *device_dest, T scale, int n_rhs,
     long long vec_stride, int lat_xyzt, bool block_diagonal) {
-  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (n_rhs <= 0 || static_cast<int>(blockDim.x) < n_rhs) return;
+  const int sites_per_block = static_cast<int>(blockDim.x) / n_rhs;
+  if (sites_per_block <= 0 ||
+      static_cast<int>(threadIdx.x) >= sites_per_block * n_rhs)
+    return;
+  const int b = static_cast<int>(threadIdx.x) % n_rhs;
+  const int idx = static_cast<int>(blockIdx.x) * sites_per_block +
+                  static_cast<int>(threadIdx.x) / n_rhs;
   if (idx >= lat_xyzt) return;
   const LatticeComplex<T> *clover =
       static_cast<const LatticeComplex<T> *>(device_clover) + idx;
-  for (int b = 0; b < n_rhs; ++b) {
-    const size_t base = static_cast<size_t>(b) *
-                        static_cast<size_t>(vec_stride);
-    const LatticeComplex<T> *src =
-        static_cast<const LatticeComplex<T> *>(device_src) + base;
-    const LatticeComplex<T> *sub =
-        static_cast<const LatticeComplex<T> *>(device_subtract) + base;
-    LatticeComplex<T> *dst =
-        static_cast<LatticeComplex<T> *>(device_dest) + base;
-    LatticeComplex<T> s[_LAT_SC_];
-    for (int i = 0; i < _LAT_SC_; ++i) s[i] = src[i * lat_xyzt + idx];
-    for (int row = 0; row < _LAT_SC_; ++row) {
-      const int begin = block_diagonal ? (row / 6) * 6 : 0;
-      const int end = block_diagonal ? begin + 6 : _LAT_SC_;
-      LatticeComplex<T> value(0.0, 0.0);
-      for (int col = begin; col < end; ++col) {
-        value += clover[(row * _LAT_SC_ + col) * lat_xyzt] * s[col];
-      }
-      dst[row * lat_xyzt + idx] =
-          value - sub[row * lat_xyzt + idx] * scale;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride);
+  const LatticeComplex<T> *src =
+      static_cast<const LatticeComplex<T> *>(device_src) + base;
+  const LatticeComplex<T> *sub =
+      static_cast<const LatticeComplex<T> *>(device_subtract) + base;
+  LatticeComplex<T> *dst = static_cast<LatticeComplex<T> *>(device_dest) + base;
+  LatticeComplex<T> s[_LAT_SC_];
+#pragma unroll
+  for (int i = 0; i < _LAT_SC_; ++i) s[i] = src[i * lat_xyzt + idx];
+#pragma unroll
+  for (int row = 0; row < _LAT_SC_; ++row) {
+    const int begin = block_diagonal ? (row / 6) * 6 : 0;
+    const int end = block_diagonal ? begin + 6 : _LAT_SC_;
+    LatticeComplex<T> value(0.0, 0.0);
+    for (int col = begin; col < end; ++col) {
+      value += clover[(row * _LAT_SC_ + col) * lat_xyzt] * s[col];
     }
+    dst[row * lat_xyzt + idx] = value - sub[row * lat_xyzt + idx] * scale;
   }
 }
 
@@ -202,57 +214,116 @@ __device__ __forceinline__ LatticeComplex<T> mrhs_compact_clover_entry(
 
 template <typename T>
 __global__ void mrhs_clover_compact_give_batch(
-    const LatticeComplex<T> *clover, const LatticeComplex<T> *src,
-    LatticeComplex<T> *dst, int n_rhs, long long vec_stride, int lat_xyzt) {
-  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    const LatticeComplex<T> *__restrict__ clover,
+    const LatticeComplex<T> *src, LatticeComplex<T> *dst, int n_rhs,
+    long long vec_stride, int lat_xyzt) {
+  if (n_rhs <= 0 || static_cast<int>(blockDim.x) < n_rhs) return;
+  const int sites_per_block = static_cast<int>(blockDim.x) / n_rhs;
+  if (sites_per_block <= 0 ||
+      static_cast<int>(threadIdx.x) >= sites_per_block * n_rhs)
+    return;
+  const int b = static_cast<int>(threadIdx.x) % n_rhs;
+  const int idx = static_cast<int>(blockIdx.x) * sites_per_block +
+                  static_cast<int>(threadIdx.x) / n_rhs;
   if (idx >= lat_xyzt) return;
-  for (int b = 0; b < n_rhs; ++b) {
-    const size_t base = static_cast<size_t>(b) *
-                        static_cast<size_t>(vec_stride);
-    const LatticeComplex<T> *sb = src + base;
-    LatticeComplex<T> *db = dst + base;
-    LatticeComplex<T> s[_LAT_SC_];
-    for (int i = 0; i < _LAT_SC_; ++i) s[i] = sb[i * lat_xyzt + idx];
-    for (int row = 0; row < _LAT_SC_; ++row) {
-      const int block = row / 6;
-      const int r = row - block * 6;
-      LatticeComplex<T> value(0.0, 0.0);
-      for (int c = 0; c < 6; ++c) {
-        value += mrhs_compact_clover_entry<T>(clover + idx, lat_xyzt, block, r, c) *
-                 s[block * 6 + c];
-      }
-      db[row * lat_xyzt + idx] = value;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride);
+  const LatticeComplex<T> *sb = src + base;
+  LatticeComplex<T> *db = dst + base;
+  LatticeComplex<T> s[_LAT_SC_];
+#pragma unroll
+  for (int i = 0; i < _LAT_SC_; ++i) s[i] = sb[i * lat_xyzt + idx];
+#pragma unroll
+  for (int row = 0; row < _LAT_SC_; ++row) {
+    const int block = row / 6;
+    const int r = row - block * 6;
+    LatticeComplex<T> value(0.0, 0.0);
+#pragma unroll
+    for (int c = 0; c < 6; ++c) {
+      value += mrhs_compact_clover_entry<T>(clover + idx, lat_xyzt, block, r, c) *
+               s[block * 6 + c];
     }
+    db[row * lat_xyzt + idx] = value;
   }
 }
 
 // dest = base_in - scale * (A^{-1} * subtract) in one pass.
 template <typename T>
 __global__ void mrhs_clover_compact_inv_subtract_batch(
-    const LatticeComplex<T> *clover, const LatticeComplex<T> *base_in,
-    const LatticeComplex<T> *subtract, LatticeComplex<T> *dst, T scale,
-    int n_rhs, long long vec_stride, int lat_xyzt) {
-  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    const LatticeComplex<T> *__restrict__ clover,
+    const LatticeComplex<T> *__restrict__ base_in,
+    const LatticeComplex<T> *__restrict__ subtract,
+    LatticeComplex<T> *__restrict__ dst, T scale, int n_rhs,
+    long long vec_stride, int lat_xyzt) {
+  if (n_rhs <= 0 || static_cast<int>(blockDim.x) < n_rhs) return;
+  const int sites_per_block = static_cast<int>(blockDim.x) / n_rhs;
+  if (sites_per_block <= 0 ||
+      static_cast<int>(threadIdx.x) >= sites_per_block * n_rhs)
+    return;
+  const int b = static_cast<int>(threadIdx.x) % n_rhs;
+  const int idx = static_cast<int>(blockIdx.x) * sites_per_block +
+                  static_cast<int>(threadIdx.x) / n_rhs;
   if (idx >= lat_xyzt) return;
-  for (int b = 0; b < n_rhs; ++b) {
-    const size_t base = static_cast<size_t>(b) *
-                        static_cast<size_t>(vec_stride);
-    const LatticeComplex<T> *bb = base_in + base;
-    const LatticeComplex<T> *sub = subtract + base;
-    LatticeComplex<T> *db = dst + base;
-    LatticeComplex<T> s[_LAT_SC_];
-    for (int i = 0; i < _LAT_SC_; ++i) s[i] = sub[i * lat_xyzt + idx];
-    for (int row = 0; row < _LAT_SC_; ++row) {
-      const int block = row / 6;
-      const int r = row - block * 6;
-      LatticeComplex<T> value(0.0, 0.0);
-      for (int c = 0; c < 6; ++c) {
-        value += mrhs_compact_clover_entry<T>(clover + idx, lat_xyzt, block, r, c) *
-                 s[block * 6 + c];
-      }
-      db[row * lat_xyzt + idx] =
-          bb[row * lat_xyzt + idx] - value * scale;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride);
+  const LatticeComplex<T> *bb = base_in + base;
+  const LatticeComplex<T> *sub = subtract + base;
+  LatticeComplex<T> *db = dst + base;
+  LatticeComplex<T> s[_LAT_SC_];
+#pragma unroll
+  for (int i = 0; i < _LAT_SC_; ++i) s[i] = sub[i * lat_xyzt + idx];
+#pragma unroll
+  for (int row = 0; row < _LAT_SC_; ++row) {
+    const int block = row / 6;
+    const int r = row - block * 6;
+    LatticeComplex<T> value(0.0, 0.0);
+#pragma unroll
+    for (int c = 0; c < 6; ++c) {
+      value += mrhs_compact_clover_entry<T>(clover + idx, lat_xyzt, block, r, c) *
+               s[block * 6 + c];
     }
+    db[row * lat_xyzt + idx] = bb[row * lat_xyzt + idx] - value * scale;
+  }
+}
+
+// dst = A_clover * src - scale * subtract using the compact Hermitian 6x6
+// block-diagonal layout (same arithmetic order as mrhs_clover_subtract_batch).
+template <typename T>
+__global__ void mrhs_clover_compact_multiply_subtract_batch(
+    const LatticeComplex<T> *__restrict__ clover,
+    const LatticeComplex<T> *__restrict__ src,
+    const LatticeComplex<T> *__restrict__ subtract,
+    LatticeComplex<T> *__restrict__ dst, T scale, int n_rhs,
+    long long vec_stride, int lat_xyzt) {
+  if (n_rhs <= 0 || static_cast<int>(blockDim.x) < n_rhs) return;
+  const int sites_per_block = static_cast<int>(blockDim.x) / n_rhs;
+  if (sites_per_block <= 0 ||
+      static_cast<int>(threadIdx.x) >= sites_per_block * n_rhs)
+    return;
+  const int b = static_cast<int>(threadIdx.x) % n_rhs;
+  const int idx = static_cast<int>(blockIdx.x) * sites_per_block +
+                  static_cast<int>(threadIdx.x) / n_rhs;
+  if (idx >= lat_xyzt) return;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride);
+  const LatticeComplex<T> *sb = src + base;
+  const LatticeComplex<T> *sub = subtract + base;
+  LatticeComplex<T> *db = dst + base;
+  LatticeComplex<T> s[_LAT_SC_];
+#pragma unroll
+  for (int i = 0; i < _LAT_SC_; ++i) s[i] = sb[i * lat_xyzt + idx];
+#pragma unroll
+  for (int row = 0; row < _LAT_SC_; ++row) {
+    const int block = row / 6;
+    const int r = row - block * 6;
+    LatticeComplex<T> value(0.0, 0.0);
+#pragma unroll
+    for (int c = 0; c < 6; ++c) {
+      value += mrhs_compact_clover_entry<T>(clover + idx, lat_xyzt, block, r, c) *
+               s[block * 6 + c];
+    }
+    db[row * lat_xyzt + idx] =
+        value - sub[row * lat_xyzt + idx] * scale;
   }
 }
 
@@ -261,40 +332,72 @@ __global__ void mrhs_clover_compact_inv_subtract_batch(
 // bistabcg_give_p/s/r_x as closely as a batched kernel allows.
 template <typename T>
 __global__ void mrhs_bicgstab_p_batch_kernel(
-    LatticeComplex<T> *p, const LatticeComplex<T> *r,
-    const LatticeComplex<T> *v, const LatticeComplex<T> *beta,
-    const LatticeComplex<T> *omega, int n_rhs, size_t n) {
+    LatticeComplex<T> *__restrict__ p, const LatticeComplex<T> *__restrict__ r,
+    const LatticeComplex<T> *__restrict__ v,
+    const LatticeComplex<T> *__restrict__ beta,
+    const LatticeComplex<T> *__restrict__ omega, int n_rhs,
+    long long vec_stride, int lat_xyzt) {
   const int b = blockIdx.y;
-  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (b >= n_rhs || i >= n) return;
-  const size_t idx = static_cast<size_t>(b) * n + i;
-  p[idx] = r[idx] + (p[idx] - v[idx] * omega[b]) * beta[b];
+  const int site = blockIdx.x * blockDim.x + threadIdx.x;
+  if (b >= n_rhs || site >= lat_xyzt) return;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride) +
+                      static_cast<size_t>(site);
+  LatticeComplex<T> *pp = p + base;
+  const LatticeComplex<T> *rr = r + base;
+  const LatticeComplex<T> *vv = v + base;
+  const LatticeComplex<T> beta_v = beta[b];
+  const LatticeComplex<T> omega_v = omega[b];
+  for (int i = 0; i < _LAT_SC_ * lat_xyzt; i += lat_xyzt)
+    pp[i] = rr[i] + (pp[i] - vv[i] * omega_v) * beta_v;
 }
 
 template <typename T>
 __global__ void mrhs_bicgstab_s_batch_kernel(
-    LatticeComplex<T> *s, const LatticeComplex<T> *r,
-    const LatticeComplex<T> *v, const LatticeComplex<T> *alpha,
-    int n_rhs, size_t n) {
+    LatticeComplex<T> *__restrict__ s, const LatticeComplex<T> *__restrict__ r,
+    const LatticeComplex<T> *__restrict__ v,
+    const LatticeComplex<T> *__restrict__ alpha, int n_rhs,
+    long long vec_stride, int lat_xyzt) {
   const int b = blockIdx.y;
-  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (b >= n_rhs || i >= n) return;
-  const size_t idx = static_cast<size_t>(b) * n + i;
-  s[idx] = r[idx] - v[idx] * alpha[b];
+  const int site = blockIdx.x * blockDim.x + threadIdx.x;
+  if (b >= n_rhs || site >= lat_xyzt) return;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride) +
+                      static_cast<size_t>(site);
+  LatticeComplex<T> *ss = s + base;
+  const LatticeComplex<T> *rr = r + base;
+  const LatticeComplex<T> *vv = v + base;
+  const LatticeComplex<T> alpha_v = alpha[b];
+  for (int i = 0; i < _LAT_SC_ * lat_xyzt; i += lat_xyzt)
+    ss[i] = rr[i] - vv[i] * alpha_v;
 }
 
 template <typename T>
 __global__ void mrhs_bicgstab_rx_batch_kernel(
-    LatticeComplex<T> *r, LatticeComplex<T> *x, const LatticeComplex<T> *p,
-    const LatticeComplex<T> *s, const LatticeComplex<T> *t,
-    const LatticeComplex<T> *alpha, const LatticeComplex<T> *omega,
-    int n_rhs, size_t n) {
+    LatticeComplex<T> *__restrict__ r, LatticeComplex<T> *__restrict__ x,
+    const LatticeComplex<T> *__restrict__ p,
+    const LatticeComplex<T> *__restrict__ s,
+    const LatticeComplex<T> *__restrict__ t,
+    const LatticeComplex<T> *__restrict__ alpha,
+    const LatticeComplex<T> *__restrict__ omega, int n_rhs,
+    long long vec_stride, int lat_xyzt) {
   const int b = blockIdx.y;
-  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (b >= n_rhs || i >= n) return;
-  const size_t idx = static_cast<size_t>(b) * n + i;
-  r[idx] = s[idx] - t[idx] * omega[b];
-  x[idx] = x[idx] + p[idx] * alpha[b] + s[idx] * omega[b];
+  const int site = blockIdx.x * blockDim.x + threadIdx.x;
+  if (b >= n_rhs || site >= lat_xyzt) return;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride) +
+                      static_cast<size_t>(site);
+  LatticeComplex<T> *rr = r + base;
+  LatticeComplex<T> *xx = x + base;
+  const LatticeComplex<T> *pp = p + base;
+  const LatticeComplex<T> *ss = s + base;
+  const LatticeComplex<T> *tt = t + base;
+  const LatticeComplex<T> alpha_v = alpha[b];
+  const LatticeComplex<T> omega_v = omega[b];
+  for (int i = 0; i < _LAT_SC_ * lat_xyzt; i += lat_xyzt) {
+    rr[i] = ss[i] - tt[i] * omega_v;
+    xx[i] = xx[i] + pp[i] * alpha_v + ss[i] * omega_v;
+  }
 }
 
 template <typename T>
@@ -319,15 +422,24 @@ __global__ void mrhs_mr_give_alpha_batch_kernel(
 // MR update: x += alpha * r; r -= alpha * v, with per-RHS alpha.
 template <typename T>
 __global__ void mrhs_mr_update_batch_kernel(
-    LatticeComplex<T> *x, LatticeComplex<T> *r, const LatticeComplex<T> *v,
-    const LatticeComplex<T> *alpha, int n_rhs, size_t n) {
+    LatticeComplex<T> *__restrict__ x, LatticeComplex<T> *__restrict__ r,
+    const LatticeComplex<T> *__restrict__ v,
+    const LatticeComplex<T> *__restrict__ alpha, int n_rhs,
+    long long vec_stride, int lat_xyzt) {
   const int b = blockIdx.y;
-  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (b >= n_rhs || i >= n) return;
-  const size_t idx = static_cast<size_t>(b) * n + i;
+  const int site = blockIdx.x * blockDim.x + threadIdx.x;
+  if (b >= n_rhs || site >= lat_xyzt) return;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride) +
+                      static_cast<size_t>(site);
+  LatticeComplex<T> *xx = x + base;
+  LatticeComplex<T> *rr = r + base;
+  const LatticeComplex<T> *vv = v + base;
   const LatticeComplex<T> a = alpha[b];
-  x[idx] += a * r[idx];
-  r[idx] -= a * v[idx];
+  for (int i = 0; i < _LAT_SC_ * lat_xyzt; i += lat_xyzt) {
+    xx[i] += a * rr[i];
+    rr[i] -= a * vv[i];
+  }
 }
 
 template <typename T>
@@ -404,6 +516,96 @@ __global__ void mrhs_dot_pair_batch_kernel(
     const size_t off = static_cast<size_t>(b_idx) * nblocks + blockIdx.x;
     partials0[off] = LatticeComplex<T>(shared0[0].x, shared0[0].y);
     partials1[off] = LatticeComplex<T>(shared1[0].x, shared1[0].y);
+  }
+}
+
+// Pair dot specialized for right1 == left (the production <t,s>/<t,t> and
+// <v,r>/<v,v> patterns): loads left once and reuses it for both products,
+// avoiding a redundant full-vector read while keeping the accumulation order.
+template <typename T>
+__global__ void mrhs_dot_pair_self_batch_kernel(
+    const LatticeComplex<T> *left, const LatticeComplex<T> *right0,
+    LatticeComplex<T> *partials0, LatticeComplex<T> *partials1, int n,
+    int nblocks, int n_rhs) {
+  using complex_data = typename LatticeComplex<T>::_data_type;
+  __shared__ complex_data shared0[256];
+  __shared__ complex_data shared1[256];
+  const int b_idx = blockIdx.y;
+  const int tid = threadIdx.x;
+  const LatticeComplex<T> *lv =
+      left + static_cast<size_t>(b_idx) * static_cast<size_t>(n);
+  const LatticeComplex<T> *r0 =
+      right0 + static_cast<size_t>(b_idx) * static_cast<size_t>(n);
+  LatticeComplex<T> sum0(0.0, 0.0), sum1(0.0, 0.0);
+  for (int i = blockIdx.x * blockDim.x + tid; i < n;
+       i += nblocks * blockDim.x) {
+    const LatticeComplex<T> lv_val = lv[i];
+    const LatticeComplex<T> c = lv_val.conj();
+    sum0 += c * r0[i];
+    sum1 += c * lv_val;
+  }
+  shared0[tid].x = sum0.real();
+  shared0[tid].y = sum0.imag();
+  shared1[tid].x = sum1.real();
+  shared1[tid].y = sum1.imag();
+  __syncthreads();
+  for (int s = blockDim.x / 2; s > 0; s >>= 1) {
+    if (tid < s) {
+      shared0[tid].x += shared0[tid + s].x;
+      shared0[tid].y += shared0[tid + s].y;
+      shared1[tid].x += shared1[tid + s].x;
+      shared1[tid].y += shared1[tid + s].y;
+    }
+    __syncthreads();
+  }
+  if (tid == 0) {
+    const size_t poff = static_cast<size_t>(b_idx) * nblocks + blockIdx.x;
+    partials0[poff] = LatticeComplex<T>(shared0[0].x, shared0[0].y);
+    partials1[poff] = LatticeComplex<T>(shared1[0].x, shared1[0].y);
+  }
+}
+
+// Specialized rho/norm pair: <left0, right> and <right, right>, reading
+// right once instead of twice.
+template <typename T>
+__global__ void mrhs_dot_rho_norm_batch_kernel(
+    const LatticeComplex<T> *left0, const LatticeComplex<T> *right,
+    LatticeComplex<T> *partials0, LatticeComplex<T> *partials1, int n,
+    int nblocks, int n_rhs) {
+  using complex_data = typename LatticeComplex<T>::_data_type;
+  __shared__ complex_data shared0[256];
+  __shared__ complex_data shared1[256];
+  const int b_idx = blockIdx.y;
+  const int tid = threadIdx.x;
+  const LatticeComplex<T> *l0 =
+      left0 + static_cast<size_t>(b_idx) * static_cast<size_t>(n);
+  const LatticeComplex<T> *rv =
+      right + static_cast<size_t>(b_idx) * static_cast<size_t>(n);
+  LatticeComplex<T> sum0(0.0, 0.0), sum1(0.0, 0.0);
+  for (int i = blockIdx.x * blockDim.x + tid; i < n;
+       i += nblocks * blockDim.x) {
+    const LatticeComplex<T> r = rv[i];
+    sum0 += l0[i].conj() * r;
+    sum1 += r.conj() * r;
+  }
+  shared0[tid].x = sum0.real();
+  shared0[tid].y = sum0.imag();
+  shared1[tid].x = sum1.real();
+  shared1[tid].y = sum1.imag();
+  __syncthreads();
+  for (int s = blockDim.x / 2; s > 0; s >>= 1) {
+    if (tid < s) {
+      shared0[tid].x += shared0[tid + s].x;
+      shared0[tid].y += shared0[tid + s].y;
+      shared1[tid].x += shared1[tid + s].x;
+      shared1[tid].y += shared1[tid + s].y;
+    }
+    __syncthreads();
+  }
+  if (tid == 0) {
+    const size_t poff = static_cast<size_t>(b_idx) * nblocks + blockIdx.x;
+    partials0[poff] = LatticeComplex<T>(shared0[0].x, shared0[0].y);
+    partials1[poff] = LatticeComplex<T>(shared1[0].x, shared1[0].y);
   }
 }
 
@@ -583,6 +785,24 @@ __global__ void mrhs_restrict_batch_kernel(
       static_cast<const LatticeComplex<In> *>(fine_in);
   LatticeComplex<Out> *coarse_base =
       static_cast<LatticeComplex<Out> *>(coarse_out);
+  // Affine null-vector index strides matching mrhs_null_index; replacing the
+  // per-site division-heavy helper inside the 4D block loop removes ~53M
+  // integer index evaluations per tile while preserving the exact element map.
+  const size_t nv_bt = 1;
+  const size_t nv_tc = static_cast<size_t>(t) * nv_bt;
+  const size_t nv_bz = static_cast<size_t>(Tc) * nv_tc;
+  const size_t nv_zc = static_cast<size_t>(z) * nv_bz;
+  const size_t nv_by = static_cast<size_t>(Zc) * nv_zc;
+  const size_t nv_yc = static_cast<size_t>(y) * nv_by;
+  const size_t nv_bx = static_cast<size_t>(Yc) * nv_yc;
+  const size_t nv_xc = static_cast<size_t>(x) * nv_bx;
+  const size_t nv_e = static_cast<size_t>(Xc) * nv_xc;
+  const size_t nv_E = static_cast<size_t>(e) * nv_e;
+  const size_t nv_block_base = static_cast<size_t>(E_idx) * nv_E +
+                               static_cast<size_t>(ix_c) * nv_xc +
+                               static_cast<size_t>(iy_c) * nv_yc +
+                               static_cast<size_t>(iz_c) * nv_zc +
+                               static_cast<size_t>(it_c) * nv_tc;
   constexpr int kMaxChunk = 16;
   for (int b0 = 0; b0 < n_rhs; b0 += kMaxChunk) {
     const int chunk = (n_rhs - b0 < kMaxChunk) ? (n_rhs - b0) : kMaxChunk;
@@ -595,17 +815,15 @@ __global__ void mrhs_restrict_batch_kernel(
           for (int dt = 0; dt < t; ++dt) {
             const int fine_site = fine_start + dx * stride_YfZfTf +
                                   dy * stride_ZfTf + dz * Tf + dt;
-            const int ix_f = fine_site / stride_YfZfTf;
-            int rem = fine_site - ix_f * stride_YfZfTf;
-            const int iy_f = rem / stride_ZfTf;
-            rem -= iy_f * stride_ZfTf;
-            const int iz_f = rem / Tf;
-            const int it_f = rem - iz_f * Tf;
+            const size_t nv_block = nv_block_base +
+                                    static_cast<size_t>(dx) * nv_bx +
+                                    static_cast<size_t>(dy) * nv_by +
+                                    static_cast<size_t>(dz) * nv_bz +
+                                    static_cast<size_t>(dt) * nv_bt;
             for (int e_idx = 0; e_idx < e; ++e_idx) {
               const int fine_idx = e_idx * fine_vol + fine_site;
-              const size_t nv_idx = mrhs_null_index(
-                  E_idx, e_idx, ix_f, iy_f, iz_f, it_f, e, Xf, Yf, Zf, Tf,
-                  Xc, Yc, Zc, Tc);
+              const size_t nv_idx =
+                  nv_block + static_cast<size_t>(e_idx) * nv_e;
               const LatticeComplex<Out> coeff = nv[nv_idx].conj();
               for (int bb = 0; bb < chunk; ++bb) {
                 const LatticeComplex<In> *in =
@@ -649,6 +867,8 @@ __global__ void mrhs_prolong_batch_kernel(
   const int x = Xf / Xc, y = Yf / Yc, z = Zf / Zc, t = Tf / Tc;
   const int ix_c = ix_f / x, iy_c = iy_f / y;
   const int iz_c = iz_f / z, it_c = it_f / t;
+  const int dx = ix_f - ix_c * x, dy = iy_f - iy_c * y;
+  const int dz = iz_f - iz_c * z, dt = it_f - it_c * t;
   const int coarse_vol = Xc * Yc * Zc * Tc;
   const int coarse_stride_YZT = Yc * Zc * Tc;
   const int coarse_stride_ZT = Zc * Tc;
@@ -660,16 +880,35 @@ __global__ void mrhs_prolong_batch_kernel(
       static_cast<const LatticeComplex<In> *>(coarse_in);
   LatticeComplex<Out> *fine_base =
       static_cast<LatticeComplex<Out> *>(fine_out);
+  // Affine index of E_idx=0 matching mrhs_null_index; E_idx steps by nv_E.
+  const size_t nv_bt = 1;
+  const size_t nv_tc = static_cast<size_t>(t) * nv_bt;
+  const size_t nv_bz = static_cast<size_t>(Tc) * nv_tc;
+  const size_t nv_zc = static_cast<size_t>(z) * nv_bz;
+  const size_t nv_by = static_cast<size_t>(Zc) * nv_zc;
+  const size_t nv_yc = static_cast<size_t>(y) * nv_by;
+  const size_t nv_bx = static_cast<size_t>(Yc) * nv_yc;
+  const size_t nv_xc = static_cast<size_t>(x) * nv_bx;
+  const size_t nv_e = static_cast<size_t>(Xc) * nv_xc;
+  const size_t nv_E = static_cast<size_t>(e) * nv_e;
+  const size_t nv_idx0 =
+      static_cast<size_t>(e_idx) * nv_e +
+      static_cast<size_t>(ix_c) * nv_xc +
+      static_cast<size_t>(dx) * nv_bx +
+      static_cast<size_t>(iy_c) * nv_yc +
+      static_cast<size_t>(dy) * nv_by +
+      static_cast<size_t>(iz_c) * nv_zc +
+      static_cast<size_t>(dz) * nv_bz +
+      static_cast<size_t>(it_c) * nv_tc +
+      static_cast<size_t>(dt) * nv_bt;
   constexpr int kMaxChunk = 16;
   for (int b0 = 0; b0 < n_rhs; b0 += kMaxChunk) {
     const int chunk = (n_rhs - b0 < kMaxChunk) ? (n_rhs - b0) : kMaxChunk;
     LatticeComplex<Out> sums[kMaxChunk];
     for (int bb = 0; bb < chunk; ++bb)
       sums[bb] = LatticeComplex<Out>(static_cast<Out>(0), static_cast<Out>(0));
-    for (int E_idx = 0; E_idx < E; ++E_idx) {
-      const size_t nv_idx = mrhs_null_index(
-          E_idx, e_idx, ix_f, iy_f, iz_f, it_f, e, Xf, Yf, Zf, Tf, Xc, Yc,
-          Zc, Tc);
+    size_t nv_idx = nv_idx0;
+    for (int E_idx = 0; E_idx < E; ++E_idx, nv_idx += nv_E) {
       const LatticeComplex<Out> coeff = mrhs_cast_complex<Out>(nv[nv_idx]);
       for (int bb = 0; bb < chunk; ++bb) {
         const LatticeComplex<In> *cin =

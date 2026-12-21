@@ -984,3 +984,88 @@ captures the PyTorch stack cache that remains allocated; both are listed):
 - Memory table in §13.3 / docs/mrhs_shared_setup.md: modeled peak = exact
   allocated bytes; logged `after_solve` retained = PyTorch cached stack portion.
 
+### 14.1 2026-12-21 mrhs 融合多右端内核补全、性能与最终实测
+
+**代码补全与修复（最终库 sha256 `1f64cd479e262b64cd986a8af93bfaab145f92050e5282c87cf63617c9d03d96`）**
+- 新增 `cpp/cuda/qcu/include/lattice_clover_mrhs_coarse.h`：
+  批量粗层 wide-stencil dslash / halo（单轴 compact 与多轴 32 方向通用），
+  NR=4 矩阵系数复用 kernel，批量 halo pack/unpack；动态按 tile 选取 4-RHS
+  矩阵融合分块。
+- 新增 `cpp/cuda/qcu/include/lattice_clover_mrhs_halo_kernels.h`：
+  由 `wilson_dslash.cu` 单 RHS send/recv 核体生成的批量 Wilson halo
+  send/recv kernel（`blockIdx.y` 选 RHS，每方向一次 launch 覆盖 tile）。
+- `lattice_clover_mrhs_kernels.h`/`_ext.h`：Wilson/Clover batch kernel 采用
+  block-local `(site,RHS)` 交织映射；compact 块对角 Clover give/inv-subtract/
+  multiply-subtract 及 unroll；批量向量 kernel 改为整 site（12 分量/线程）；
+  dot 特化 self-left 与 rho/norm（去掉一次整向量重复读取）；restrict/prolong
+  改为仿射 null-vector 索引（去掉内层除法和 `mrhs_null_index` 逐点调用）；
+  pointer `__restrict__`。
+- `mrhs_multigrid.cu`：粗层批量 BiCGStab 修复**小 rho 误判失败回退逐 RHS**
+  （旧路径实际每 tile 回退 `mixed_solve_typed`；现按原语义逐列重置 shadow/
+  状态并继续，其余非有限/breakdown 逐列安全停止，仅不支持的配置宽度/迭代
+  才回退）；compact Clover 打包接 MG fine/fine64；Wilson halo send kernel
+  与 inside kernel 用 copy stream 重叠；`#pragma optimize(5)` 移到批量 kernel
+  头文件之前（此前头文件在 pragma 前导致 batch kernel 低优化，standalone 因此
+  慢 ~20%）；粗层/细层批量 halo、restrict/prolong、FGMRES 向量 kernel。
+- `pyqcu/_mrhs.py` scope 更新：
+  MG `fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_dslash_halo_vector_dots_batched;halo_send_recv_batched`；
+  standalone `standalone_clover_bicgstab_evenpc_fused_wilson_clover_vector_dot_reconstruct_true_residual;halo_send_recv_batched`。
+  docstring 同步。
+
+**最终同库 L24 2-DCU 实测**（固定 LIME cfg9950，grid `1 1 1 2`，mg `4 4 4 4`，
+c128 + coarse-c64 + fine64，in-run 无 MG cache）：
+- MG mu10 b4 t0 12-src（job 76267676，1 node/2 tasks/1 CPU/task/2 DCU，Elapsed
+  00:02:16）：solve **22.110054 s**（旧同配置 26.109211 s，**-15.3% / 1.181×**）；
+  iterations 33–35，native full residual 3.919e-9–5.158e-9 PASS。
+  日志 `refer/huzc/runs/huzc_L24_qcu_mg_mu10_b4_final_t0.log`。
+- MG mu10 b12 完整 48-src 4 时间片（job 76267917，1 node/2 tasks/2 CPU/2 DCU，
+  Elapsed 00:03:25）：solve slices 21.657598 / 22.426547 / 22.647032 /
+  22.039611 s = **88.770788 s**（旧同配置 105.014721 s，**-15.5% / 1.183×**）；
+  iterations 33–37，residual 3.599e-9–5.593e-9 PASS；日志
+  `refer/huzc/runs/huzc_L24_qcu_mg_mu10_b12_final_full.log`；初始化 92.899 s
+  未摊销，stage total 194.387 s；输出 `/work/home/ac9rhm6bgh/.claude/jobs/76162ff8/tmp/quick_ref/huzc/L24/quick_mg_b4_full_final`。
+- Standalone fused c128 b4 t0 12-src（job 76267765，Elapsed 00:01:28）：solve
+  **66.495021 s** vs 旧 fused 81.504604 s（**-18.4% / 1.226×**）及旧非融合
+  per-source batch=12 71.292190 s（**-6.7% / 1.072×**）；iterations 571–729，
+  residual 6.169e-9–9.194e-9 PASS；同位数收敛下共享节点运行范围 64.700–66.495 s。
+  日志 `refer/huzc/runs/huzc_L24_qcu_bicg_b4_final_t0.log`。
+- Standalone fused c128 b4 完整 48-src 4 时间片（job 76268052，1 node/2
+  tasks/1 CPU/task/2 DCU，Elapsed 00:04:51）：solve slices 66.553392 /
+  67.479030 / 66.937167 / 67.398258 s = **268.367847 s**；旧非融合完整 282.184813 s
+  （**-4.9% / 1.0515×**）；iterations 571–729，residual 5.781e-9–9.356e-9 PASS。
+  日志 `refer/huzc/runs/huzc_L24_qcu_bicg_b4_final_full.log`。
+- 正确性 smoke 最终库：2-rank MG job 76267665 PASS（`rel_l2` 1.017e-13，
+  full residual 2.64e-10–3.11e-10）；standalone job 76268028 PASS（`rel_l2`
+  worst 1.885e-16）；4-rank 双轴 grid `2 1 1 2` / lat `16 8 8 32` 通用 32 方向
+  粗 halo job 76268029 PASS（`rel_l2` 2.667e-13，residual ~7.1e-10–1.15e-9）。
+- 调试观察：修复前 `PYQCU_MG_COARSE_FALLBACK` 显示每 tile 在 it=5 因小 rho
+  回退；修复后粗层批量 BiCGStab 真正执行（smoke 粗层 ~25–33 ms vs 旧 ~90 ms；
+  L24 粗层 debug ~76–80 ms 中包含前序 GPU 计算/等待，profile dslash 主机侧
+  ~3–20 ms、dots/sync ~72 ms，NR=4 矩阵融合与 restrict/prolong 仿射索引在本
+  L24 结果上基本中性/约 1% 内，未宣称独立加速）。compact MG Clover 额外
+  workspace 0.382 GB（0.356 GiB），tile4 模型峰值 13.572+0.356=13.928 GiB
+  < 15.984 GiB（约 2.06 GiB 余量）；最终日志 `after_solve` retained 0.69–0.86 GiB。
+
+**验证与审计**
+- `pyqcu/testing/kupl/check_abi.py`：PASS `42 CUDA-compatible declarations
+  exported (allowed signature extensions: ['applyMultigridBuildStencilLocalQcu'];
+  known CUDA-only: 10)`。
+- 接口审计 pytest 24 passed；`test_production_mrhs.py` 8 passed；
+  `audit-docs-skills.py` PASS `docs=77 skills=47`；`form-audit.sh` PASS
+  （47 技能一致，豁免 24）；`git diff --check` clean；large-file gate 待暂存后。
+
+**资源记录（本轮最终与关键 debug；所有作业 1 node，除注明外 2 tasks/1
+CPU/task/2 DCU；Slurm Elapsed）**：76267665 0:19（2 CPU/2 DCU），76268028
+0:11（2 CPU/2 DCU），76268029 1:21（4 CPU/4 DCU），76267676 2:16（2 CPU/2
+DCU），76267917 3:25（2 CPU/2 DCU），76267765 1:28（2 CPU/2 DCU），76268052
+4:51（2 CPU/2 DCU）。本轮中间实验/调试作业（均在单节点内，2 DCU；4-rank 仅
+76267200）已在完成后释放；最终 `squeue -u $USER` 为空。后台 100 s 监视器
+（bo9cogsfb）仍在运行，未曾停止/重启。
+
+**文档/技能同步**：`docs/mrhs_shared_setup.md`、`README.md`、
+`README.zh-CN.md`、`docs/{en,zh}/{usage,solvers,production}.md`、
+`skills/pyqcu-cuda/SKILL.md`、`skills/pyqcu-env-ac9r/SKILL.md`、
+`skills/pyqcu-multigrid/references/history-sections-2026.md`、
+`skills/pyqcu-solver/{SKILL.md,references/facades-20261220.md,references/history-sections-2026.md}`、
+`skills/AGENTS.md`、`skills/pyqcu-docs/references/project-docs-map.md`、
+`refer/huzc/runs/README.md` 及新日志 4 份同步。

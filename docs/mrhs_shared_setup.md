@@ -54,14 +54,21 @@ hierarchies (`PYQCU_MG_COARSE_C64=1`, optional `PYQCU_MG_FINE64=1`) with
 over a native tile (default 4 RHS, `PYQCU_MRHS_TILE`; set
 `PYQCU_MRHS_FUSED=0` to force the historical per-source group path):
 fused batch Wilson hopping kernels (single-rank and multi-rank halo),
-batch Clover apply/subtract kernels, batch fine64/typed MR smoothing,
-batch restrict/prolong, and batch FGMRES vector/dot/AXPY kernels that process
-all tile columns in one launch (one global reduction per Gram/dot across the
-tile).  The tiny coarsest solve still calls the existing validated
-`mixed_solve_typed` per active RHS on the shared coarse state; the report
-records the exact scope (`native_multi_rhs_kernel=True`,
+operator, batch restrict/prolong with affine null-vector indexing, batched
+Wilson halo send/recv kernels, and batch FGMRES vector/dot/AXPY kernels that
+process all tile columns in one launch (one global reduction per Gram/dot
+across the tile).  Block-diagonal Clover matrices are packed once per native
+call into the compact Hermitian format for both fine c128 and fine64 c64
+operators.  The coarsest solve is a batched guarded BiCGStab over the tile:
+batched dots and vector updates, batched wide-stencil dslash with one batched
+coarse halo exchange per distributed direction, and per-column restart/stop
+semantics matching `mixed_solve_typed` (reset shadow residual and continue on
+small rho; stop a column cleanly on later breakdowns); unsupported
+configuration width/iteration settings fall back to per-RHS
+`mixed_solve_typed`.  The report records the exact scope
+(`native_multi_rhs_kernel=True`,
 `batch_kernel_granularity="fused_multi_rhs_kernel"`,
-`native_multi_rhs_scope="fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_vector_dots_batched_dslash_halo_per_column"`,
+`native_multi_rhs_scope="fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_dslash_halo_vector_dots_batched;halo_send_recv_batched"`,
 `native_rhs_tile`).  Unsupported configurations remain on the persistent
 per-source group path with `native_multi_rhs_kernel=False` rather than
 silently claiming fused execution.  Each fused RHS row still carries its own
@@ -87,7 +94,60 @@ difference is persistent session/object lifecycle amortization, not a fused
 multi-RHS kernel speedup.  The fused multi-RHS path above implements the
 required batch kernels; its independent validation/measurement is recorded in
 `logs/v20261221.txt`.
-**L24 2-DCU 融合实测（2026-12-21，作业 76258312，1 node/2 tasks/2 CPU/2 DCU，grid 1112，mg 4444，c128+coarse-c64+fine64，in-run 无 MG cache，4 时间片 48 src，tune cache `fgmres-mu8`）：** main `pyqcu.mrhs` fused batch=12 solve slices **32.708 / 34.152 / 32.993 / 33.295 s**，合计 **133.148 s**（36–42 it，native full residual 3.60e-9–5.57e-9，均 <=1e-8）；同配置融合前分组基线作业 76252789 solve 合计 140.478 s （34.236/35.655/35.573/35.013 s），本融合实测 solve 时间少 7.330 s（约 **5.2%**，133.148/140.478 = 1.055×）；作业 COMPLETED Elapsed 00:04:12，输出目录 `data/refer_runs/huzc/L24/qcu_fused_b12_v9`，日志 `refer/huzc/runs/huzc_L24_qcu_2dcu_fused_b12_v9.log` 记录 `native_multi_rhs_kernel=True`、`batch_kernel_granularity=fused_multi_rhs_kernel`、`native_rhs_tile=4`。中间优化前融合作业 76258177 （v8）solve 合计 148.598 s，已由 v9 的批量粗层/设备端 MR/紧凑 halo/restrict-prolong 优化取代；融合前旧 batch=1 基线 76253022 solve 合计 150.289 s，同库 batch=1 对照作业 76258404 的 solve 四片 36.520/37.596/37.135/36.053 s（合计 147.304 s，single_source_fallback/native_multi_rhs_kernel=False，Elapsed 4:31）；fused batch=12 vs batch=1 solve 加速 147.304/133.148=1.106×（+10.6%），整段 driver 255.504→241.639 s 约 1.057×（init 95 s 未摊销）。
+**历史 L24 2-DCU 融合实测（2026-12-21 早期 v9，作业 76258312，1 node/2 tasks/2 CPU/2 DCU，grid 1112，mg 4444，c128+coarse-c64+fine64，in-run 无 MG cache，4 时间片 48 src，tune cache `fgmres-mu8`）：** main `pyqcu.mrhs` fused batch=12 solve slices **32.708 / 34.152 / 32.993 / 33.295 s**，合计 **133.148 s**（36–42 it，native full residual 3.60e-9–5.57e-9，均 <=1e-8）；同配置融合前分组基线作业 76252789 solve 合计 140.478 s （34.236/35.655/35.573/35.013 s），本融合实测 solve 时间少 7.330 s（约 **5.2%**，133.148/140.478 = 1.055×）；作业 COMPLETED Elapsed 00:04:12，输出目录 `data/refer_runs/huzc/L24/qcu_fused_b12_v9`，日志 `refer/huzc/runs/huzc_L24_qcu_2dcu_fused_b12_v9.log` 记录 `native_multi_rhs_kernel=True`、`batch_kernel_granularity=fused_multi_rhs_kernel`、`native_rhs_tile=4`。中间优化前融合作业 76258177 （v8）solve 合计 148.598 s，已由 v9 的批量粗层/设备端 MR/紧凑 halo/restrict-prolong 优化取代；融合前旧 batch=1 基线 76253022 solve 合计 150.289 s，同库 batch=1 对照作业 76258404 的 solve 四片 36.520/37.596/37.135/36.053 s（合计 147.304 s，single_source_fallback/native_multi_rhs_kernel=False，Elapsed 4:31）；fused batch=12 vs batch=1 solve 加速 147.304/133.148=1.106×（+10.6%），整段 driver 255.504→241.639 s 约 1.057×（init 95 s 未摊销）。
+
+**Final fused multi-RHS kernel completion results (2026-12-21, final library sha256 `1f64cd479e262b64cd986a8af93bfaab145f92050e5282c87cf63617c9d03d96`)**:
+The current fused path adds real batched coarse BiCGStab execution (batched
+dots/vector updates, wide-stencil coarse dslash with NR=4 matrix-coefficient
+reuse, one batched coarse halo exchange per direction, and per-column
+restart/stop semantics matching `mixed_solve_typed`), batched Wilson halo
+send/recv kernels, compact block-diagonal Clover matrices for MG fine/fine64,
+affine null-vector indexing in batch restrict/prolong, and compiler
+optimization/unroll/restrict fixes (`#pragma optimize(5)` now precedes the
+fused kernel headers).  The reported scopes are
+`fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_dslash_halo_vector_dots_batched;halo_send_recv_batched`
+(MG) and
+`standalone_clover_bicgstab_evenpc_fused_wilson_clover_vector_dot_reconstruct_true_residual;halo_send_recv_batched`
+(standalone).  All numbers below were measured on the final library hash with
+the fixed LIME gauge cfg9950, 2-DCU grid `1 1 1 2`, `mg_grid 4 4 4 4`,
+in-run hierarchy (no MG cache), mu10/fgmres where applicable, and recorded
+per-RHS full-operator residuals:
+
+- **MG full four-slice 48-source (`mrhs_batch=12`, tile 4)** job 76267917
+  (`COMPLETED`, 1 node / 2 tasks / 1 CPU per task / 2 DCU, Elapsed 00:03:25):
+  solve slices 21.657598 / 22.426547 / 22.647032 / 22.039611 s = **88.770788 s**
+  (iterations 33–37, native full residuals 3.60e-9–5.59e-9 PASS).  Same-config
+  prior-library (`63a5…`, mu10, b12) full solve total was 105.014721 s:
+  **1.183× faster (-15.5%)**.  Output `/work/home/ac9rhm6bgh/.claude/jobs/76162ff8/tmp/quick_ref/huzc/L24/quick_mg_b4_full_final`,
+  log `refer/huzc/runs/huzc_L24_qcu_mg_mu10_b12_final_full.log`.
+- **MG t0 12-source slice (`b4`, mu10)** job 76267676 (`COMPLETED`, 1 node /
+  2 tasks / 2 CPU / 2 DCU, Elapsed 00:02:16): solve **22.110054 s** vs same
+  config prior 26.109211 s (**-15.3%**, iterations 33–35, residuals
+  3.92e-9–5.16e-9 PASS); log
+  `refer/huzc/runs/huzc_L24_qcu_mg_mu10_b4_final_t0.log`.
+- **Standalone fused c128 Clover BiCGStab full four-slice 48-source (`b4`)**
+  job 76268052 (`COMPLETED`, 1 node / 2 tasks / 1 CPU per task / 2 DCU,
+  Elapsed 00:04:51): solve slices 66.553392 / 67.479030 / 66.937167 /
+  67.398258 s = **268.367847 s** (iterations 571–729, native full residuals
+  5.78e-9–9.36e-9 PASS).  Old non-fused `batch=12` full solve total was
+  282.184813 s (**-4.9%**, 1.0515×); log
+  `refer/huzc/runs/huzc_L24_qcu_bicg_b4_final_full.log`.
+- **Standalone fused t0 12-source slice (`b4`)** job 76267765 (`COMPLETED`,
+  1 node / 2 tasks / 2 CPU / 2 DCU, Elapsed 00:01:28): solve **66.495021 s**
+  (iterations 571–729, residuals 6.17e-9–9.19e-9 PASS) vs old fused
+  81.504604 s (**-18.4%**) and old non-fused per-source `batch=12`
+  71.292190 s (**-6.7%**); same-bitwise-convergence runs on shared nodes
+  spanned 64.700–66.495 s; log
+  `refer/huzc/runs/huzc_L24_qcu_bicg_b4_final_t0.log`.
+- **Correctness smoke on final hash**: 2-rank MG smoke job 76267665 PASS
+  (`rel_l2` 1.02e-13), standalone smoke job 76268028 PASS (`rel_l2`
+  1.88e-16, worst), and 4-rank two-axis grid `2 1 1 2` (generic coarse halo
+  path) smoke job 76268029 PASS.
+- **Memory**: compact Clover buffers add 2×3·n·16 + 2×3·n·8 = 0.356 GiB per
+  native MG call (n=2,654,208), so the tile-4 MG modeled peak becomes
+  13.572+0.356 = 13.928 GiB < 15.984 GiB total HBM (~2.06 GiB headroom).
+  Old v9/full-table results above retain their historical library hash and
+  are not mixed with the final measurements.
 
 Mixed fine64 stream synchronization was fixed in
 `cpp/cuda/qcu/include/lattice_clover_multigrid.h` (library sha256
@@ -253,7 +313,8 @@ transactions.  On CUDA the group also initializes a persistent native
 `applyCloverMultigridPreconditionerInitQcu`; for c128 two-level mixed
 hierarchies it runs the fused multi-RHS entry
 `applyCloverMultigridMultiRhsQcu` described above (`native_multi_rhs_kernel=True`,
-fused fine kernels over a native tile, batched coarse BiCGStab vector/dot updates with per-column coarse dslash/halo), while
+fused fine kernels over a native tile, batched Wilson halo send/recv, compact
+Clover, and batched coarse BiCGStab dots/vector/dslash/halo), while
 unsupported configurations use `applyCloverMultigridGroupSolveQcu` per source
 (`rebind_rhs` refreshes RHS pointers and resets per-RHS state/statistics while
 reusing the hierarchy, fine64 mirror and coarse workspace,

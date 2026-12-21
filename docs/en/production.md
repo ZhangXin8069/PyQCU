@@ -551,8 +551,9 @@ initializes one persistent native `LatticeCloverMultigrid` object per group
 and releases it at group end.  For c128 two-level mixed hierarchies the group
 runs the fused multi-RHS entry `applyCloverMultigridMultiRhsQcu` (fused batch
 Wilson/Clover/fine64-MR/FGMRES/vector kernels per native tile, default 4 RHS
-via `PYQCU_MRHS_TILE`; the tiny coarse solve remains per active RHS in the
-existing validated mixed coarse solver), reported with
+via `PYQCU_MRHS_TILE`, batched Wilson halo send/recv, compact block-diagonal
+Clover matrices, and a batched guarded coarse BiCGStab with batched
+dots/vector/dslash/halo), reported with
 `native_multi_rhs_kernel=True`, `batch_kernel_granularity="fused_multi_rhs_kernel"`,
 `native_multi_rhs_scope` and `native_rhs_tile`.  Unsupported configurations
 or `PYQCU_MRHS_FUSED=0` keep `applyCloverMultigridGroupSolveQcu` per source
@@ -560,7 +561,7 @@ or `PYQCU_MRHS_FUSED=0` keep `applyCloverMultigridGroupSolveQcu` per source
 `applyCloverMultigridQcu` call per source inside the session.  Standalone c128
 Clover BiCGStab (`solver="bicgstab"`, `levels=1`) with `batch>1` uses the
 CUDA-only fused entry `applyCloverBistabCgMultiRhsQcu` (compact Clover,
-halo-overlapped batch Wilson/vector/dot kernels) and reports its own scope;
+halo-overlapped batch Wilson/send/recv/vector/dot kernels) and reports its own scope;
 mixed-precision/unsupported configurations keep per-source solves.  Per-source
 rows carry iteration counts and full-operator residuals, and
 `m.tune_solver(source)` tunes outer/mu_pre/mu_post.  Historical

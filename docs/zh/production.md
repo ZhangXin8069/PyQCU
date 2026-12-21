@@ -516,7 +516,8 @@ overlap-patch setup，CUDA 2-4 层 / KUPL 2 层单 rank；支持 `PYQCU_MG_COARS
 CUDA 组另外只初始化一次持久原生 `LatticeCloverMultigrid` 对象并在组末释放。
 c128 两层混合层级的组走融合多右端入口 `applyCloverMultigridMultiRhsQcu`：每个
 原生 tile（默认 4 RHS，`PYQCU_MRHS_TILE`）用融合批量 Wilson/Clover/fine64-MR/
-FGMRES/向量 kernel 一起求解，粗层仍按活跃 RHS 调用既有已验证混合粗求解器；
+FGMRES/向量 kernel 一起求解，并包含批量 Wilson halo send/recv、compact 块对角
+Clover 与批量带保护粗层 BiCGStab（批量点积/向量/宽 stencil dslash/批量 halo）；
 `last_report` 如实记录 `native_multi_rhs_kernel=True`、
 `batch_kernel_granularity="fused_multi_rhs_kernel"`、`native_multi_rhs_scope`
 与 `native_rhs_tile`。不支持配置或 `PYQCU_MRHS_FUSED=0` 保持逐源
@@ -524,7 +525,7 @@ FGMRES/向量 kernel 一起求解，粗层仍按活跃 RHS 调用既有已验证
 逐源调 `applyCloverMultigridQcu`。standalone c128 Clover BiCGStab
 （`solver="bicgstab"`，`levels=1`）的 CUDA `batch>1` 走融合入口
 `applyCloverBistabCgMultiRhsQcu`（compact Clover、halo-overlap 批量
-Wilson/向量/点积内核，报告独立 scope），混合/不支持配置保留逐源求解。
+Wilson/send-recv/向量/点积内核，报告独立 scope），混合/不支持配置保留逐源求解。
 每源报告迭代数与全算符残差，并支持
 `m.tune_solver(source)` 调优 outer/mu_pre/mu_post。带批量 HDF5 输出与
 `--compare-sequential` 计时的完整源码程序 `guide/mrhs.py` 仍保留。历史

@@ -756,3 +756,5 @@ c64 阶段只作预条件，终解与独立真残差以 c128 为准）。
   移除并给 `CMakeLists-nv.txt` 加 `CMAKE_CUDA_STANDARD 11`。PyPI 0.3.1 不可变，
   需新 release 才能修复 pip 用户；本地 DTK 增量构建通过，外部 NVIDIA/GCC12.4
   的干净 wheel 构建仍待发布验证。
+
+- **mrhs 融合内核补全与最终实测（2026-12-21）**：`pyqcu.mrhs` CUDA c128 两层级 fused scope 更新为 `fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_dslash_halo_vector_dots_batched;halo_send_recv_batched`；standalone scope 追加 `;halo_send_recv_batched`。库 sha256 `1f64cd479e262b64cd986a8af93bfaab145f92050e5282c87cf63617c9d03d96`。L24 2-DCU t0 实测：MG mu10 b4 solve 22.110 s（旧 26.109 s，-15.3%，iters 33–35，residual 3.92e-9–5.16e-9 PASS）；standalone fused b4 66.495 s（旧 fused 81.505 s，-18.4%，旧非融合 71.292 s；iters 571–729，residual 6.17e-9–9.19e-9 PASS）。正确性 smoke：2-rank MG（job 76267665）、4-rank 多轴 grid2112（job 76268029）、standalone（job 76268028）全 PASS。完整 48-source 复核：MG mu10 b12 88.771 s（旧 105.015 s，-15.5%，job 76267917）；standalone fused b4 268.368 s（旧非融合 282.185 s，-4.9%，job 76268052）。历史 v9/旧版逐列粗层描述仅作历史证据保留。

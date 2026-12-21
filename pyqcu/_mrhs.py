@@ -27,11 +27,13 @@ group of right-hand sides:
      c128 two-level mixed hierarchy (``PYQCU_MG_COARSE_C64=1``) the group is
      solved by the fused multi-RHS entry
      ``applyCloverMultigridMultiRhsQcu``: Wilson/Clover Schur applications,
-     fine64 MR smoothing, FGMRES (fused multi-RHS Arnoldi/vector/dot kernels)
-     run across all RHS columns of a native tile in single kernel launches;
-     the tiny coarse solve remains per active RHS in the existing validated
-     mixed coarse solver, and the report records this scope explicitly
-     (``native_multi_rhs_kernel=True``,
+     fine64 MR smoothing, FGMRES (fused multi-RHS Arnoldi/vector/dot kernels),
+     batched Wilson halo send/recv kernels, and the batched coarse BiCGStab
+     (batched dots/vector updates, wide-stencil dslash and one coarse halo
+     exchange per direction for the whole tile) run across all RHS columns of
+     a native tile in fused kernel launches; compact block-diagonal Clover
+     matrices are packed once per native call when applicable, and the report
+     records this scope explicitly (``native_multi_rhs_kernel=True``,
      ``batch_kernel_granularity="fused_multi_rhs_kernel"``,
      ``native_multi_rhs_scope``, ``native_rhs_tile``; default tile 4,
      ``PYQCU_MRHS_TILE``).  Unsupported configurations fall back to the
@@ -43,9 +45,10 @@ group of right-hand sides:
      Standalone CUDA c128 Clover BiCGStab (``solver="bicgstab"``,
      ``levels=1``) with ``mrhs_batch>1`` routes through the CUDA-only fused
      entry ``applyCloverBistabCgMultiRhsQcu`` (compact block-diagonal Clover,
-     halo-overlapped batch Wilson hopping, batch BiCGStab vectors/dots and
-     per-RHS full-operator residual); its row scope begins with
-     ``standalone_clover_bicgstab_evenpc_fused_``.  Mixed-precision, odd-only
+     halo-overlapped batch Wilson hopping/send/recv, batch BiCGStab
+     vectors/dots and per-RHS full-operator residual); its row scope begins
+     with ``standalone_clover_bicgstab_evenpc_fused_`` and includes
+     ``halo_send_recv_batched``.  Mixed-precision, odd-only
      and non-CUDA configurations keep the persistent per-source standalone
      path.
 
@@ -435,7 +438,7 @@ class _NativeMrhsAdapter:
                     "fused_multi_rhs_scope": (
                         "standalone_clover_bicgstab_evenpc_fused_"
                         "wilson_clover_vector_dot_reconstruct_"
-                        "true_residual"),
+                        "true_residual;halo_send_recv_batched"),
                     "native_group_solver": "native_CloverBistabCg_fused_batch",
                 }
                 rows.append(row)
@@ -768,8 +771,8 @@ class _NativeMrhsMultigridAdapter:
                     "fused_rhs_total": int(count),
                     "fused_multi_rhs_scope": (
                         "fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;"
-                        "coarse_bicgstab_vector_dots_batched_"
-                        "dslash_halo_per_column"),
+                        "coarse_bicgstab_dslash_halo_vector_dots_batched;"
+                        "halo_send_recv_batched"),
                 }
                 rows.append(row)
             del in_stack, out_stack, iterations_cpu, relative_cpu

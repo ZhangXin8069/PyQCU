@@ -276,9 +276,11 @@ On CUDA the group also initializes one persistent native
 hierarchies (`PYQCU_MG_COARSE_C64=1`, optional `PYQCU_MG_FINE64=1`) the group
 runs the fused multi-RHS entry `applyCloverMultigridMultiRhsQcu`: fused batch
 Wilson/Clover/fine64-MR/FGMRES/vector kernels process a native tile of RHS
-columns in one launch (default tile 4, `PYQCU_MRHS_TILE`), while the tiny
-coarse solve remains per active RHS in the existing validated mixed coarse
-solver.  `last_report` records `native_multi_rhs_kernel=True`,
+columns in one launch (default tile 4, `PYQCU_MRHS_TILE`), together with
+batched Wilson halo send/recv kernels, compact block-diagonal Clover matrices,
+and a batched guarded coarse BiCGStab (batched dots/vector updates and
+wide-stencil dslash plus one batched coarse halo exchange per direction).
+`last_report` records `native_multi_rhs_kernel=True`,
 `batch_kernel_granularity="fused_multi_rhs_kernel"`, `native_multi_rhs_scope`
 and `native_rhs_tile`.  Unsupported configurations (or
 `PYQCU_MRHS_FUSED=0`) keep the persistent per-source group path
