@@ -517,7 +517,13 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
   `commits/main` = `111b7593…`（与本地一致）。
 - **ReadTheDocs**：en/latest 与 zh-cn/latest 均出现 `0.4.0`（探针
   version_present=True）。
-- **标签**：`stab81`（follow stab80；见后续 `docs(logs)` 提交记录 tag object
-  与三端回读结果）。`squeue -u $USER` 为空。
+- **标签**：注释标签 **`stab81`**（follow stab80；tag object
+  `25b327cc82c8650b71c7167a43afe826aac37a79`，peeled commit
+  `aba575ac0194df9ececcce1ad24aa8bf052120b2`）；已推送 GitLab origin 与
+  Gitee。三端回读：GitLab/Gitee `git ls-remote` 的 `refs/heads/main`、
+  `refs/tags/stab81`、`refs/tags/stab81^{}` 与 GitHub API `commits/main`、
+  tag ref/peeled 完全一致（`main`=`aba575ac…`、tag object=`25b327cc…`、
+  peeled=`aba575ac…`）；核对后 `main` 由后续发布记录提交推进 1 个提交。
+  `squeue -u $USER` 为空。
 - 产物文件：`dist/pyqcu-0.4.0.tar.gz`（1,675,987 B，sha256 `cb06bfe2…`）；
   上传日志 `data/tmp/quick-release-20261222/pypi_upload_040.log`。
