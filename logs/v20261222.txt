@@ -760,3 +760,52 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
   - 推送：Gitee 成功；GitLab `gitlab.itp.ac.cn` SSH/HTTPS 在 2026-12-22 02:xx–02:5x
     连续连接超时（端口 22/443 均不可达），待网络恢复后补推（GitLab 端 `main` 暂落后
     本地 B + D 两个提交）。
+
+## 13. 正式发布记录：PyQCU 0.4.1（2026-12-22 03:05–03:45）
+
+任务链第 4 步（push～tag并发布，A 修复后补丁版本）。0.4.0 已发布不可变；
+0.4.1 在 PyPI 为 free（`release_check --check-version-free` OK）。
+
+### 13.1 修复内容（任务项 A）
+
+- `cpp/cuda/qcu/include/multigrid_quda_setup.h` 四个 float 舍入 helper
+  （`qcu_mul_rn`/`qcu_add_rn`/`qcu_sub_rn`/`qcu_fma_rn`）改为仅在
+  `__AMDGCN__ || __HIP_PLATFORM_AMD__` 下使用 DTK/AMDGPU inline asm；NVIDIA
+  分支使用 `__fmul_rn`/`__fadd_rn`/`__fsub_rn`/`__fmaf_rn`，消除 nvcc
+  `unknown asm constraint letter 'v'` 与 `pip install` 的 KUPL-only 回退。
+- 验证：`PYQCU_BUILD_JOBS=8 OMP_NUM_THREADS=4 bash ./build-nv.sh` SUCCESS
+  （约 25 min，登录节点 `-j8`），产出 `cpp/cuda/qcu/libqcu.so` sha256 仍为
+  `54e5f81d87eac72fad1f147b3fa199982b90583604dab9d589f256c871c26aeb`
+  （与修复前**逐字节相同** → DTK 路径与逐位资产门不变）；NVIDIA 分支以宿主
+  g++/clang++ 语法检查通过；本机无 NVIDIA CUDA toolkit/GPU，真实 NVIDIA 主机
+  的 nvcc 构建/数值验证待用户侧确认。
+- 版本与文档：版本升至 **0.4.1**（`pyproject.toml`、`pyqcu/__init__.py`、
+  `docs/{en,zh}/conf.py`、`docs/{en,zh}/install.md` 断言，overview 新增 0.4.1
+  双语段）；`docs/install.md`、`docs/mrhs_shared_setup.md`、
+  `skills/pyqcu-cuda/SKILL.md` 的 NVIDIA 构建说明更新为 0.4.1 已修复；release
+  commit `c7d1f23c`（`release: PyQCU 0.4.1 fix NVIDIA CUDA build (inline asm guard)`）。
+
+### 13.2 门禁与发布
+
+- **快速门 + 文档示例**（作业 **76317932**，`data/tmp/slurm/quick-release-041.sbatch`，
+  c06r2n07，1 node / 1 task / 4 CPU / 1 DCU，Elapsed **00:05:08**，MaxRSS
+  3,789,236 K）：`python -m pyqcu.test --quick` **30/30 PASS，0 FAIL，0 SKIP**；
+  `docs_examples` ok=54 skipped=6 failed=0；库 sha 与落位一致（54e5f81d…）。
+- **sdist**：`dist/pyqcu-0.4.1.tar.gz`，**1,676,143 B**，sha256
+  `ffb938fb7770f7ec38f1764899dd1a6f5db75310b654598193a8b6c97112e2b4`。
+- **离线发布门**（作业 **76318223**，`release-gate-041.sbatch`，c06r2n07，
+  1 node / 1 task / 4 CPU / 1 DCU，Elapsed **00:01:21**，MaxRSS 793,924 K）：
+  `release_check --offline` **16/16 PASS, gate PASS**（twine PASSED、docs
+  examples 54/6/0、Sphinx en/zh exit=0、sdist matches checkout 0 stale）。
+- **在线探针**（登录节点 `check_pypi`/`check_rtd`，**7/7 PASS**）：PyPI JSON
+  HTTP 200、project links missing=[]、repositories section=True、latest
+  metadata version=0.4.1 attempt=1、simple index HTTP 200 attempt=1、RTD
+  en/latest 与 zh-cn/latest version_present=True。PyPI 产物下载 sha256
+  `ffb938fb…` 与本地逐字节一致；`pyqcu-0.4.1.tar.gz` 上传 rc=0（仅 sdist）。
+- **推送/标签**：Gitee main 已到 `c7d1f23c`；GitHub mirror API `commits/main`
+  = `c7d1f23c…`；GitLab `gitlab.itp.ac.cn` 在 2026-12-22 02:xx–03:4x 持续端口
+  22/443 连接超时（网络不可达），`origin` 推送待恢复后补推（本地 `main` 领先
+  GitLab 端 3 个提交：B、D、0.4.1）。注释标签 `stab82`（follow stab81）将打在
+  本发布记录提交上并在 Gitee/GitHub 核验（GitLab 恢复后补推并回读）。
+- 资源：本轮作业 76317932 / 76318223 均 1 node / 1 task / 4 CPU / 1 DCU，
+  Elapsed 5:08 / 1:21，结束后 `squeue -u $USER` 为空。
