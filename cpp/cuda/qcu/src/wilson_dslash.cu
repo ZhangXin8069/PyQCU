@@ -78,6 +78,11 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
   // unchanged; -1 means it wraps a global boundary in an antiperiodic
   // direction.  Under HopPhase == false every value is the literal +1,
   // so the guarded negations below compile away.
+  // Hop-phase sign handling stays branchless: the conditional
+  // negate_vals(src) here made DTK spill the HopPhase=true instances
+  // (256 VGPR + 44 spills at c64, 575 at c128); the per-component select
+  // below keeps the identical source negation order with 0 spills.
+  //
   const int hop_b_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_BACK_] : 1;
   const int hop_f_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_FORWARD_] : 1;
   const int hop_b_y = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Y_ + _HOP_BACK_] : 1;
@@ -114,9 +119,10 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_b_x < 0 &&
-          x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_BACK_]) {
-        negate_vals(src, _LAT_SC_);
+      const int negate_hop = (hop_b_x < 0) &
+          (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_BACK_]);
+      for (int i = 0; i < _LAT_SC_; i++) {
+        src[i] = negate_hop ? -src[i] : src[i];
       }
     }
     {
@@ -143,9 +149,10 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_f_x < 0 &&
-          x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_FORWARD_]) {
-        negate_vals(src, _LAT_SC_);
+      const int negate_hop = (hop_f_x < 0) &
+          (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_FORWARD_]);
+      for (int i = 0; i < _LAT_SC_; i++) {
+        src[i] = negate_hop ? -src[i] : src[i];
       }
     }
     {
@@ -176,9 +183,10 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_b_y < 0 &&
-          y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_BACK_]) {
-        negate_vals(src, _LAT_SC_);
+      const int negate_hop = (hop_b_y < 0) &
+          (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_BACK_]);
+      for (int i = 0; i < _LAT_SC_; i++) {
+        src[i] = negate_hop ? -src[i] : src[i];
       }
     }
     {
@@ -205,9 +213,10 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_f_y < 0 &&
-          y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_FORWARD_]) {
-        negate_vals(src, _LAT_SC_);
+      const int negate_hop = (hop_f_y < 0) &
+          (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_FORWARD_]);
+      for (int i = 0; i < _LAT_SC_; i++) {
+        src[i] = negate_hop ? -src[i] : src[i];
       }
     }
     {
@@ -238,9 +247,10 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_b_z < 0 &&
-          z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_BACK_]) {
-        negate_vals(src, _LAT_SC_);
+      const int negate_hop = (hop_b_z < 0) &
+          (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_BACK_]);
+      for (int i = 0; i < _LAT_SC_; i++) {
+        src[i] = negate_hop ? -src[i] : src[i];
       }
     }
     {
@@ -267,9 +277,10 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_f_z < 0 &&
-          z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_FORWARD_]) {
-        negate_vals(src, _LAT_SC_);
+      const int negate_hop = (hop_f_z < 0) &
+          (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_FORWARD_]);
+      for (int i = 0; i < _LAT_SC_; i++) {
+        src[i] = negate_hop ? -src[i] : src[i];
       }
     }
     {
@@ -300,10 +311,11 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_b_t < 0 &&
-          (2 * t + (eo ^ parity)) ==
-              params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_BACK_]) {
-        negate_vals(src, _LAT_SC_);
+      const int negate_hop = (hop_b_t < 0) &
+          ((2 * t + (eo ^ parity)) ==
+           params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_BACK_]);
+      for (int i = 0; i < _LAT_SC_; i++) {
+        src[i] = negate_hop ? -src[i] : src[i];
       }
     }
     {
@@ -330,10 +342,11 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_f_t < 0 &&
-          (2 * t + (eo ^ parity)) ==
-              params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_FORWARD_]) {
-        negate_vals(src, _LAT_SC_);
+      const int negate_hop = (hop_f_t < 0) &
+          ((2 * t + (eo ^ parity)) ==
+           params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_FORWARD_]);
+      for (int i = 0; i < _LAT_SC_; i++) {
+        src[i] = negate_hop ? -src[i] : src[i];
       }
     }
     {

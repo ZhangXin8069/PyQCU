@@ -128,6 +128,21 @@
   -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
   无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
   kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
+- **正结果：`wilson_dslash` HopPhase=true 无分支符号消除 VGPR 溢出
+  （2026-12-21，`logs/v202612152206.txt` §80）**：fused `wilson_dslash` 的
+  条件 `negate_vals(src)` 导致 DTK 无法跨 hop 复用寄存器（gfx906: c64
+  256 VGPR+44 spill/private 180 B、c128 256 VGPR+575 spill/private 1580 B；
+  `HopPhase=false` 仅 101/104 与 195/187 VGPR、0 spill）。改用按位 `&`
+  条件 + 逐分量 `negate_hop ? -src[i] : src[i]`（取负时机/算术不变）后，
+  c64 99/102、c128 169/184 VGPR，全部 0 spill/0 private。L8 单 rank/L16
+  4-rank 资产 `lonv/hnn/hdg/sit` 逐位相同；同节点 ABBA 76276036
+  （c10r3n11）：L24 stencil_seconds 1.3116→1.1455 s（−12.66%，setup
+  total 5.1283→4.8947 s，−4.56%）、L32 3.7236→3.3616 s（−9.72%，setup
+  12.3332→11.8057 s，−4.28%），dslash1+dslash2 合计 −22.7%/−20.0%，
+  contract 不变，全部 PASS/gate0。最终库 sha `a3cc977a…` 三样本 76277279
+  （c10r3n11）：L24 setup median 5.0057 s / L32 12.1111 s（stencil_seconds
+  1.1425 / 3.3602，全部 PASS/gate0；L16 最终库资产逐位相同）；快速门
+  76277571 **30/30 PASS**（112.90 s）。
 - **负结果：null builder symmetric odd-Schur 预条件实验（2026-12-21，
   `logs/v202612152206.txt` §73，已回退）**：构建真实 A_oo^{-1} 开启
   symmetric（ODD_ONLY 仍关 even）可令 L24 null −22%、setup −11.5%，但外层

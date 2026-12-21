@@ -314,6 +314,26 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   **30/30 PASS**（182.99 s）；默认三样本 76272375（c10r3n12）L24 setup
   median **4.966 s**（4.965–5.031）、L32 **12.021 s**（11.900–12.115），
   全部 PASS/gate0。
+- **2026-12-21 正结果：`wilson_dslash` HopPhase=true 无分支符号消除 VGPR 溢出
+  （`logs/v202612152206.txt` §80）**：fused `wilson_dslash<T, ApplyClover,
+  HopPhase=true>` 的 8 处条件 `negate_vals(src)` 让 DTK 无法跨 hop 复用寄存器
+  （gfx906 元数据：c64 256 VGPR + 44 spill/private 180 B，c128 256 VGPR +
+  575 spill/private 1580 B；`HopPhase=false` 仅 101/104 与 195/187 VGPR、
+  0 spill）。把条件改为按位 `&` 计算 `negate_hop` 并逐分量
+  `src[i] = negate_hop ? -src[i] : src[i]`（取负时机与算术完全不变）后，
+  c64 `<true>` 实例 99/102 VGPR、c128 169/184 VGPR，全部 0 spill/0 private。
+  L8 单 rank 与 L16 4-rank 的 `lonv/hnn/hdg/sit` 与基线库逐位相同；同节点
+  ABBA 76276036（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:10:24，MaxRSS
+  14.1 GiB）：L24 stencil_seconds 1.3116→1.1455 s（−12.66%；dslash1
+  0.4285→0.3355、dslash2 0.309→0.2345，contract 不变）、setup total
+  5.1283→4.8947 s（−4.56%）；L32 stencil_seconds 3.7236→3.3616 s
+  （−9.72%；dslash1 1.0315→0.8375、dslash2 0.7305→0.572，contract 不变）、
+  setup total 12.3332→11.8057 s（−4.28%）；全部 PASS、gate_events=0。
+  最终库 `a3cc977a…`（主线重编并 stage，sha 相同）三样本 76277279
+  （c10r3n11，Elapsed 00:04:37）：L24 setup median **5.0057 s**（stencil_seconds
+  1.1425）、L32 **12.1111 s**（stencil_seconds 3.3602），全部 PASS/gate0；
+  L16 最终库 smoke PASS 且 4 rank 资产逐位相同；正式快速门 76277571
+  **30/30 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT，112.90 s）。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两

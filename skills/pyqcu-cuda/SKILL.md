@@ -480,10 +480,10 @@ coarse-solver iterations.
 
 ## 2026-12-16 AC9R 后续优化负结果与内存池评估（避免重复）
 
-- 多 rank `wilson_dslash_inside`/`recv` 融合 Clover epilogue：迭代不变，但
-  L24 r4 full/mixed/c64 墙钟 +94%/+45%/+52%；gfx906 元数据 12 分量局部旋量
-  数组溢出 208 B private stack（recv VGPR 83→122–253），全展开/宏化/宏
-  pragma 未消栈；已回退，保持 split Clover 内核。
+- 多 rank `wilson_dslash_inside`/`recv` 融合 Clover epilogue 负结果：L24 r4 +94%/+45%/+52%，
+  12 分量数组溢出 208 B private stack（recv VGPR 83→122–253），已回退。
+  正结果（§80）：fused `wilson_dslash` 的 HopPhase=true 条件 `negate_vals` 曾致
+  256 VGPR+44/575 spill；按位 `&`+逐分量 select 后 99/102、169/184 VGPR、0 spill，L24/L32 stencil_seconds −12.7%/−9.7%。
 - MG fine Clover compact 绑定：quick gate 30/30，L24/L32/L48 收益 −1.2%~+0.3%
   噪声级、c64 真残差漂移 13%、L48 +764 MB 风险，已回退。
 - 多 rank BiCGStab 真残差核验 / `PYQCU_CLOVER_BISTABCG_TRUE_PRECHECK` 4/16/64：

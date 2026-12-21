@@ -1877,3 +1877,99 @@
 - 证据：`data/tmp/mg-fastsync-20261221/`（L8/L16/L24/L32 A/B 报告与资产）、
   `data/tmp/mg-fastsync-l16ab-20261221/`（L16 ABBA）、
   `data/tmp/mg-fastsync-merged-20261221/`（合并 smoke）与对应 slurm log。
+
+## 80. 正结果：wilson_dslash HopPhase=true 无分支符号消除 VGPR 溢出（2026-12-21，CUDA 源码；候选库 `29688dc9…`，最终主线库 `a3cc977ae550fa2f00913d3b342b522768226c74d308e1f962abfb78887f5738`）
+
+- 动机 / 发现：检查 gfx906 cubin 资源用量（`dccobjdump --show-resource-usage`）
+  发现 fused `wilson_dslash<T, ApplyClover, HopPhase=true>` 的 8 处条件
+  `if (hop_* < 0 && coord == params[_HOP_POS_BASE_ + ...]) { negate_vals(src, 12); }`
+  让 DTK 编译器无法跨 hop 复用寄存器：c64 为 256 VGPR + **44 VGPR spill**
+  （private 180 B；`HopPhase=false` 只有 101/104 VGPR、0 spill/0 private），
+  c128 为 256 VGPR + **575 spill**（private 1580 B；`HopPhase=false` 195/187
+  VGPR）。生产 t 反周期边界（`boundary_phase=[1,1,1,-1]`）让 tagged stencil
+  builder 的两条窗口 dslash 与单 rank c64 solver 都走 `HopPhase=true` 热点核。
+- 改动（`cpp/cuda/qcu/src/wilson_dslash.cu` fused kernel 的 8 个 hop 相位块）：
+  用按位 `&` 计算 `negate_hop = (hop_* < 0) & (coord == params[...])`（不做
+  短路分支），再逐分量写 `src[i] = negate_hop ? -src[i] : src[i]`。源旋量取负
+  的时机/顺序与原 `negate_vals(src)` 完全一致，不改任何算术表达式；只是让
+  编译器在无控制流分裂下分配寄存器。改后 gfx906 元数据：c64 `<true>` 实例
+  102（<Clover=true>）/99（<Clover=false>）VGPR、0 spill、private 0；c128
+  169/184 VGPR、0 spill、private 0（候选库与最终库实测一致）。`HopPhase=false`
+  实例不变（101/104 与 195/187 VGPR）。
+- 正确性（76276036，candidate 通过 `LD_PRELOAD` 叠加于仓库基线库
+  `983f2609…`）：L8 单 rank 与 L16 4-rank 的 `lonv/hnn/hdg/sit` 全部逐位相同
+  （maxabs=0；L16 4 rank ×4 dataset 全部 bitwise）；全部 16 行 PASS、
+  `preconditioner_gate_events=0`、`gate_disabled=False`。
+- 同节点 ABBA A/B（76276036，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed
+  00:10:24，MaxRSS 14.1 GiB；基线库 `983f2609…` vs candidate `29688dc9…`）：
+  - L24（4-rank）：stencil_seconds base 1.3139/1.3094（med **1.3116**）→
+    cand 1.1443/1.1467（med **1.1455**，**−0.1661 s / −12.66%**）；
+    stencil_total 1.4445/1.4573（1.4509）→ 1.2696/1.2919（1.2808，
+    −11.73%）；setup total 5.0529/5.2038（5.1283）→ 4.9055/4.8839
+    （4.8947，**−0.2336 s / −4.56%**）；null_s 3.0016→2.9468（−1.8%，
+    噪声）、lonv 0.2890→0.3276（+13%，噪声）；迭代 106/110 vs 114/108，
+    真残差 5.63/6.04e-10 vs 5.58/6.13e-10，全部 PASS/gate0。
+  - L32（4-rank）：stencil_seconds base 3.7211/3.7260（med **3.7236**）→
+    cand 3.3643/3.3590（med **3.3616**，**−0.3619 s / −9.72%**）；
+    stencil_total 4.0022/4.0647（4.0334）→ 3.8932/3.7498（3.8215，
+    −5.25%）；setup total 12.3369/12.3296（12.3332）→ 11.7714/11.8401
+    （11.8057，**−0.5275 s / −4.28%**）；null_s 6.7603→6.7759（+0.2%，
+    噪声）、lonv 0.8423→0.6715（−20%，噪声）；迭代 133/134 vs 136/135，
+    真残差 6.27/6.06e-10 vs 5.54/5.53e-10，全部 PASS/gate0。
+  - 分相（`PYQCU_MG_STENCIL_PROF=1`，4 rank 中位数）：L24
+    dslash1 **0.4285→0.3355 s（−21.7%）**、dslash2 **0.3090→0.2345 s
+    （−24.1%）**、两者合计 0.7375→0.5700（−22.7%），contract 0.5390→0.5385
+    不变；L32 dslash1 **1.0315→0.8375 s（−18.8%）**、dslash2
+    **0.7305→0.5720 s（−21.7%）**、合计 1.7620→1.4095（−20.0%），contract
+    1.7725→1.7670 不变。收益完全落在两条相位 dslash 核，与 spill 根因一致。
+  - 小格：L8 单 rank stencil_seconds 0.0791→0.0729、setup 0.3869→0.3688；
+    L16 4-rank stencil_seconds 0.3258→0.2709（−16.8%）、setup 1.2253→1.1767；
+    两格点均 PASS/gate0，资产逐位相同。
+- 阶段剖面核对（76274241，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:01:21，
+  MaxRSS 6.6 GiB；临时 `PYQCU_NULL_PHASE_PROF` 插桩已回退）：in-run
+  `_build_cuda_null_vectors` rank0 分解 L24：gauge_prep 0.071 / sync 0.0003 /
+  init 0.0225 / clover 0.194 / null_s 3.053 / end 0.004 / host D2H 0.045 /
+  null_total 3.394；L32：0.105 / 0.0008 / 0.028 / 0.307 / 6.775 / 0.006 /
+  0.106 / 7.370。此前看到的“未解释 0.13–0.48 s 空隙”即 null builder 自身
+  D2H（0.045/0.106）加上 `_torch.cuda.empty_cache()`（约 0.002/0.038 s），
+  并非新热点；`in_run_setup.host_transfer_seconds` 被
+  `build_coarse_assets` 的资产 host 拷贝覆盖（0.003 s），读总账时须注意。
+- 合并主线验证：最终库 `a3cc977ae550fa2f00913d3b342b522768226c74d308e1f962abfb78887f5738`
+  为在主线 `cpp/cuda/qcu` 用最终源码重新 `PYQCU_BUILD_JOBS=8 bash make-nv.sh`
+  构建并 stage 到 `pyqcu/cuda/libqcu.so`（两处 sha256 相同）；gfx906 元数据
+  复核 c64 `<true>` 99/102 VGPR、c128 169/184 VGPR、全部 0 spill/0 private。
+  三样本 76277279（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:04:37，
+  MaxRSS 12.2 GiB；每格点三个独立新进程，warmup 0/repeat 1）：
+  - L24 setup total 5.1044 / 5.0057 / 4.9348 s，**median 5.0057**（min
+    4.9348 / max 5.1044）；null_s median 2.9999（2.9594–3.0222）、null_total
+    median 3.3553、lonv median 0.3042（0.2956–0.3783）、stencil_seconds
+    median **1.1425**（1.1404–1.1445）、stencil_total median 1.3160
+    （1.2602–1.3243）；迭代 110/111/112，真残差 5.926/5.935/5.220e-10，
+    solve median 3.2914 s；全部 PASS/gate0。
+  - L32 setup total 12.1111 / 12.0674 / 12.6059 s，**median 12.1111**（min
+    12.0674 / max 12.6059）；null_s median 6.8917（6.7283–6.9068）、null_total
+    median 7.6394、lonv median 0.7298（0.6579–0.8421）、stencil_seconds
+    median **3.3602**（3.3569–3.3619）、stencil_total median 3.8435
+    （3.5778–4.1910）；迭代 135/139/136，真残差 6.076/5.922/6.071e-10，
+    solve median 8.7183 s；全部 PASS/gate0。
+  - 与同节点（c10r3n11）A/B candidate 相比，最终库 stencil_seconds 一致
+    （L24 1.1425 vs 1.1455；L32 3.3602 vs 3.3616），total 较高来自
+    null_s/lonv 的节点日间漂移（本次 null_s 2.9999/6.8917 vs A/B candidate
+    2.9468/6.7759）。与历史 opcache 三样本 76272375（c10r3n12：L24 4.966 s /
+    L32 12.021 s）比较，stencil_seconds 分别 **−0.166 s / −0.364 s**；total
+    受节点/IO 波动影响（5.0057 vs 4.966；12.1111 vs 12.021），权威增量以
+    同节点 ABBA（stencil_seconds −12.66% / −9.72%）为准。最终库相对 QUDA
+    总量（L24 ~32 s / L32 ~50 s）约 0.156× / 0.242×。
+  - L16 最终库 smoke（同作业 76277279）：PASS 44 it / 5.730e-10 / setup
+    total 1.2494 s / stencil_seconds 0.2722 s / gate0；4 rank ×4 数据集
+    `lonv/hnn/hdg/sit` 与 phase A/B 基线 `l16_base_assets` 逐位相同
+    （`L16_FINAL_ALL_BITWISE`）。
+  - 正式快速门 76277571（c06r2n07，1 task×4 CPU/1 DCU）：**30/30 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT），`quick.json` `duration_seconds=112.90`、`exit_code=0`、`status=PASS`。
+- 资源台账：76274241（16 CPU/4 DCU，00:01:21，6.6 GiB）；76276036
+  （16 CPU/4 DCU，00:10:24，14.1 GiB）；76277279（16 CPU/4 DCU，00:04:37，
+  12.2 GiB）；76277571（4 CPU/1 DCU，00:02:01，2.3 GiB）；三次全量/候选
+  编译均在登录节点 `-j8` 完成；`squeue -u $USER` 结束后为空。
+- 证据：`data/tmp/mg-phase-20261221/`（A/B 报告、L8/L16 资产、stdout
+  stencil phases、slurm-76276036.log）、`data/tmp/mg-nullphase-20261221/`
+  （阶段剖面 stdout/json）、`data/tmp/mg-phase-stats-20261221/`、
+  `data/tmp/quick-gate-phase-20261221/quick.json`。
