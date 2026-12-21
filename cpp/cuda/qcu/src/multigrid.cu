@@ -3976,8 +3976,113 @@ int launch_multigrid_quda_setup(
         for (int run0 = 0; run0 < kQudaSetupRuns; run0 += run_group) {
           const int group_runs =
               std::min(run_group, kQudaSetupRuns - run0);
-          for (int group_index = 0; group_index < group_runs;
-               ++group_index) {
+          int group_index = 0;
+          while (group_index < group_runs) {
+            if (sizeof(LatticeComplex<T>) <= 8 && fuse_inverse &&
+                group_index + 1 < group_runs) {
+              // Pair two tagged runs through the fused dual-run Wilson kernel:
+              // the gauge links (and, for dslash1, the Clover inverse) are read
+              // once for both runs while each run keeps the exact hop and
+              // clover accumulation order of the single-run kernel.
+              const int gi0 = group_index;
+              const int gi1 = group_index + 1;
+              const int run_a = run0 + gi0;
+              const int run_b = run0 + gi1;
+              auto *src_a = static_cast<LatticeComplex<T> *>(src_batch) +
+                            static_cast<int64_t>(gi0) * field;
+              auto *src_b = static_cast<LatticeComplex<T> *>(src_batch) +
+                            static_cast<int64_t>(gi1) * field;
+              auto *schur_a = static_cast<LatticeComplex<T> *>(schur_batch) +
+                              static_cast<int64_t>(gi0) * field;
+              auto *schur_b = static_cast<LatticeComplex<T> *>(schur_batch) +
+                              static_cast<int64_t>(gi1) * field;
+              auto prof_t0 = prof_now();
+              multigrid_quda_tagged_fill<T>
+                  <<<fill_blocks_sites, threads, 0, set->stream>>>(
+                      src_a, reinterpret_cast<void *>(null_vectors_ptr),
+                      static_cast<LatticeComplex<T> *>(tags_dev) +
+                          static_cast<int64_t>(run_a) * coarse_volume,
+                      E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity,
+                      probe);
+              multigrid_quda_tagged_fill<T>
+                  <<<fill_blocks_sites, threads, 0, set->stream>>>(
+                      src_b, reinterpret_cast<void *>(null_vectors_ptr),
+                      static_cast<LatticeComplex<T> *>(tags_dev) +
+                          static_cast<int64_t>(run_b) * coarse_volume,
+                      E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity,
+                      probe);
+              if (stencil_prof) prof_acc(0, prof_t0);
+              prof_t0 = prof_now();
+              if (fuse_inverse) {
+                auto *inv_slot_a =
+                    static_cast<LatticeComplex<T> *>(even_inverse) +
+                    source_parity * parity_field;
+                auto *inv_slot_b =
+                    static_cast<LatticeComplex<T> *>(even_inverse) +
+                    (1 - source_parity) * parity_field;
+                if (build_phase) {
+                  if (clover6) {
+                    wilson_dslash_dual<T, true, true>
+                        <<<dslash_blocks, threads, 0, set->stream>>>(
+                            reinterpret_cast<void *>(gauge_ptr),
+                            src_a + source_parity * parity_field, inv_slot_a,
+                            src_b + source_parity * parity_field, inv_slot_b,
+                            device_params_other,
+                            reinterpret_cast<void *>(clover_even_inv_ptr),
+                            true);
+                  } else {
+                    wilson_dslash_dual<T, true, true>
+                        <<<dslash_blocks, threads, 0, set->stream>>>(
+                            reinterpret_cast<void *>(gauge_ptr),
+                            src_a + source_parity * parity_field, inv_slot_a,
+                            src_b + source_parity * parity_field, inv_slot_b,
+                            device_params_other,
+                            reinterpret_cast<void *>(clover_even_inv_ptr),
+                            false);
+                  }
+                } else {
+                  if (clover6) {
+                    wilson_dslash_dual<T, true, false>
+                        <<<dslash_blocks, threads, 0, set->stream>>>(
+                            reinterpret_cast<void *>(gauge_ptr),
+                            src_a + source_parity * parity_field, inv_slot_a,
+                            src_b + source_parity * parity_field, inv_slot_b,
+                            device_params_other,
+                            reinterpret_cast<void *>(clover_even_inv_ptr),
+                            true);
+                  } else {
+                    wilson_dslash_dual<T, true, false>
+                        <<<dslash_blocks, threads, 0, set->stream>>>(
+                            reinterpret_cast<void *>(gauge_ptr),
+                            src_a + source_parity * parity_field, inv_slot_a,
+                            src_b + source_parity * parity_field, inv_slot_b,
+                            device_params_other,
+                            reinterpret_cast<void *>(clover_even_inv_ptr),
+                            false);
+                  }
+                }
+                if (stencil_prof) prof_acc(1, prof_t0);
+                prof_t0 = prof_now();
+                if (build_phase) {
+                  wilson_dslash_dual<T, false, true>
+                      <<<dslash_blocks, threads, 0, set->stream>>>(
+                          reinterpret_cast<void *>(gauge_ptr), inv_slot_a,
+                          schur_a + source_parity * parity_field, inv_slot_b,
+                          schur_b + source_parity * parity_field,
+                          device_params_target, nullptr, false);
+                } else {
+                  wilson_dslash_dual<T, false, false>
+                      <<<dslash_blocks, threads, 0, set->stream>>>(
+                          reinterpret_cast<void *>(gauge_ptr), inv_slot_a,
+                          schur_a + source_parity * parity_field, inv_slot_b,
+                          schur_b + source_parity * parity_field,
+                          device_params_target, nullptr, false);
+                }
+                if (stencil_prof) prof_acc(3, prof_t0);
+              }
+              group_index += 2;
+              continue;
+            }
             const int run = run0 + group_index;
             auto *schur_run =
                 static_cast<LatticeComplex<T> *>(schur_batch) +
@@ -4083,6 +4188,7 @@ int launch_multigrid_quda_setup(
                       device_params_target, nullptr, false);
             }
             if (stencil_prof) prof_acc(3, prof_t0);
+            ++group_index;
           }
           // One batched subtract per group (2026-12-13/14): a block owns a
           // tile of consecutive sites, stages their 144 Clover complexes

@@ -92,6 +92,28 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-21 最新：tagged stencil dual-run 融合 Wilson dslash（§83；仍闭环）**：
+> `cpp/cuda/qcu/src/wilson_dslash.cu` 新增 `wilson_dslash_dual<T,ApplyClover,HopPhase>`
+> （`__launch_bounds__(256, sizeof(LatticeComplex<T>)<=8 ? 2 : 1)`）：每 hop
+> 复用 gauge、Clover epilogue 复用 clover_entry，保持两 run 逐 run 原算术
+> 顺序；`multigrid.cu` 在 S-basis float+fuse_inverse 路径把 33 runs 配成
+> 16 对+1 单（复用 `even_inverse` 空闲 parity slot，零额外显存），dense/c128
+> 保持单 run。资源：float Clover dual 122 VGPR/0 spill/private0，non-Clover
+> 128 VGPR/5 spill；L8/L16/L24/L32 全部 4 数据集×4 rank 资产与基线
+> `2892658b…` 逐位相同。同节点 ABBA 76287181（c10r3n11，4 tasks×4 CPU/
+> 4 DCU，Elapsed 00:10:45，MaxRSS 13.9 GiB）：L24 stencil_seconds
+> 0.9763→0.9176 s（−6.01%，dslash1 −19.4%、dslash2 −5.6%）、setup total
+> 4.8325→4.6784 s（−3.19%，含 null 噪声）；L32 stencil_seconds
+> 2.8068→2.6582 s（−5.29%，dslash1 −17.0%、dslash2 −3.3%）、setup total
+> 11.4598→11.6654 s（+1.79%，lonv/clover 噪声）；全部 PASS（l32_cand_2
+> 偶发已知 gate1 1162 it PASS，资产逐位相同）。最终主线库 `fed9bcc2…`：
+> 三样本 76288064（c10r3n11）L24 setup median 4.7417 s（stencil_seconds
+> **0.9164**，stencil_total 1.0791）、L32 median 11.8782 s（stencil_seconds
+> **2.6668**，best total 11.1327；L32 total 中位数受
+> stencil_total−stencil_seconds 0.47–0.75 s 进程开销噪声上偏，stencil 相位与
+> ABBA −6.0%/−5.3% 一致），全部 PASS/gate0；L16 最终库资产逐位相同；正式
+> 快速门 76288270（c10r3n02，00:03:29，3.7 GiB）**30/30 PASS**（194.75 s）。
+>
 > **2026-12-21 最新：分布式 BiCGStab 成对点积融合 kernel（§82；仍闭环）**：
 > `lattice_cuda.cu` 新增 `qcu_bypass_dot_pair_kernel<T,256>` /
 > `_cublasDotPair<T>`（`lattice_cuda.h` 声明、bypass partials 扩为 2048 项），

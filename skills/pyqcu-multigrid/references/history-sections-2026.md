@@ -128,6 +128,21 @@
   -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
   无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
   kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
+- **正结果：tagged stencil dual-run 融合 Wilson dslash（2026-12-21，
+  `logs/v202612152206.txt` §83）**：`wilson_dslash_dual<T,ApplyClover,HopPhase>`
+  （float clover 122 VGPR/0 spill，nonclover 128/5 spill）每 hop 复用 gauge、
+  Clover epilogue 复用 clover_entry，`multigrid.cu` 每两 run 成对（复用
+  even_inverse 空 parity slot）；L8/L16/L24/L32 全部资产逐位相同。同节点
+  ABBA 76287181（c10r3n11）：L24 stencil_seconds 0.9763→0.9176 s（−6.01%，
+  dslash1 −19.4%/dslash2 −5.6%）、L32 2.8068→2.6582 s（−5.29%，dslash1
+  −17.0%/dslash2 −3.3%）；L24 total −3.19%（含噪声）、L32 total +1.79%
+  （lonv/clover 噪声）；全部 PASS/gate0（偶发已知 gate1 1162 it PASS 不影响
+  资产）。最终库 `fed9bcc2…` 三样本 76288064
+  （c10r3n11）：L24 setup median 4.7417 s（stencil_seconds 0.9164）/ L32
+  median 11.8782 s（stencil_seconds 2.6668；best sample total 11.1327；
+  L32 total 受进程开销/行噪声上偏），全部 PASS/gate0；L16 资产逐位相同；
+  快速门 76288270（c10r3n02，00:03:29，3.7 GiB）**30/30 PASS**
+  （194.75 s）。
 - **正结果：分布式 BiCGStab 成对点积融合 kernel（2026-12-21，
   `logs/v202612152206.txt` §82）**：`lattice_cuda.cu` 新增
   `qcu_bypass_dot_pair_kernel<T,256>`/`_cublasDotPair<T>`，保持原 dot

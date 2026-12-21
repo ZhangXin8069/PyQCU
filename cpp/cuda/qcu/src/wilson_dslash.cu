@@ -398,6 +398,570 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
     give_dest(origin_dest, dest, lat_xyzt);
   }
 }
+template <typename T, bool ApplyClover, bool HopPhase>
+__global__ __launch_bounds__(256, sizeof(LatticeComplex<T>) <= 8 ? 2 : 1)
+void wilson_dslash_dual(void *device_U, void *device_src0,
+                                   void *device_dest0, void *device_src1,
+                                   void *device_dest1, void *device_params,
+                                   void *device_clover, bool block_diagonal) {
+  int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  // NOTE: 'parity' is reused as a temporary coordinate-decomposition variable.
+  // The input 'idx' is decomposed into (x,y,z,t) using 'parity' as workspace,
+  // then overwritten with params[_PARITY_] for its actual parity semantics.
+  // This reuse avoids declaring extra registers.
+  int parity = idx;
+  int *params = static_cast<int *>(device_params);
+  int lat_x = params[_LAT_X_];
+  int lat_y = params[_LAT_Y_];
+  int lat_z = params[_LAT_Z_];
+  int lat_t = params[_LAT_T_];
+  int lat_xyzt = params[_LAT_XYZT_];
+  // BUGFIX 2026-07-28 R2: bounds guard (using parity = thread linear index).
+  if (parity >= lat_xyzt) return;
+  int move;
+  move = lat_y * lat_z * lat_t;
+  int x = parity / move;
+  parity -= x * move;
+  move = lat_z * lat_t;
+  int y = parity / move;
+  parity -= y * move;
+  int z = parity / lat_t;
+  int t = parity - z * lat_t;
+  parity = params[_PARITY_];
+  T dagger_val = 2.0 * (params[_DAGGER_] == 0) - 1.0;
+  int eo = (x + y + z) & 0x01; // (x+y+z)%2
+  // Global-boundary hop signs.  +1 means the hop reads the neighbour
+  // unchanged; -1 means it wraps a global boundary in an antiperiodic
+  // direction.  Under HopPhase == false every value is the literal +1,
+  // so the guarded negations below compile away.
+  // Hop-phase sign handling stays branchless: the conditional
+  // negate_vals(src) here made DTK spill the HopPhase=true instances
+  // (256 VGPR + 44 spills at c64, 575 at c128); the per-component select
+  // below keeps the identical source negation order with 0 spills.
+  //
+  const int hop_b_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_BACK_] : 1;
+  const int hop_f_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_FORWARD_] : 1;
+  const int hop_b_y = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Y_ + _HOP_BACK_] : 1;
+  const int hop_f_y = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Y_ + _HOP_FORWARD_] : 1;
+  const int hop_b_z = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Z_ + _HOP_BACK_] : 1;
+  const int hop_f_z = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Z_ + _HOP_FORWARD_] : 1;
+  const int hop_b_t = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _T_ + _HOP_BACK_] : 1;
+  const int hop_f_t = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _T_ + _HOP_FORWARD_] : 1;
+                               //  LatticeComplex<T> I(0.0, 1.0);
+  LatticeComplex<T> zero(0.0, 0.0);
+  LatticeComplex<T> *origin_U =
+      ((static_cast<LatticeComplex<T> *>(device_U)) + idx);
+  LatticeComplex<T> *origin_src0 =
+      ((static_cast<LatticeComplex<T> *>(device_src0)) + idx);
+  LatticeComplex<T> *origin_src1 =
+      ((static_cast<LatticeComplex<T> *>(device_src1)) + idx);
+  LatticeComplex<T> *origin_dest0 =
+      ((static_cast<LatticeComplex<T> *>(device_dest0)) + idx);
+  LatticeComplex<T> *origin_dest1 =
+      ((static_cast<LatticeComplex<T> *>(device_dest1)) + idx);
+  LatticeComplex<T> *tmp_U;
+  LatticeComplex<T> *tmp_src;
+  LatticeComplex<T> tmp0(0.0, 0.0);
+  LatticeComplex<T> tmp1(0.0, 0.0);
+  LatticeComplex<T> U[_LAT_CC_];
+  LatticeComplex<T> src[_LAT_SC_];
+  LatticeComplex<T> dest0[_LAT_SC_];
+  LatticeComplex<T> dest1[_LAT_SC_];
+  for (int i = 0; i < _LAT_SC_; i++) {
+    dest0[i] = zero;
+    dest1[i] = zero;
+  }
+  // just wilson(Sum part)
+#ifdef __X__
+  {   // x part
+    {
+      move_backward(move, x, lat_x);
+      tmp_U = (origin_U + move * lat_y * lat_z * lat_t +
+               (_X_ + (1 - parity) * _LAT_CCD_) * lat_xyzt);
+      get_u(U, tmp_U, lat_xyzt);
+      {
+        tmp_src = (origin_src0 + move * lat_y * lat_z * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_b_x < 0) &
+            (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_BACK_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] + src[c1 + _LAT_3C_].multi_i(dagger_val)) *
+                    U[c1 * _LAT_C_ + c0].conj();
+            tmp1 +=
+                (src[c1 + _LAT_1C_] + src[c1 + _LAT_2C_].multi_i(dagger_val)) *
+                U[c1 * _LAT_C_ + c0].conj();
+          }
+          dest0[c0] += tmp0;
+          dest0[c0 + _LAT_1C_] += tmp1;
+          dest0[c0 + _LAT_2C_] -= tmp1.multi_i(dagger_val);
+          dest0[c0 + _LAT_3C_] -= tmp0.multi_i(dagger_val);
+        }
+      }
+      {
+        tmp_src = (origin_src1 + move * lat_y * lat_z * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_b_x < 0) &
+            (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_BACK_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] + src[c1 + _LAT_3C_].multi_i(dagger_val)) *
+                    U[c1 * _LAT_C_ + c0].conj();
+            tmp1 +=
+                (src[c1 + _LAT_1C_] + src[c1 + _LAT_2C_].multi_i(dagger_val)) *
+                U[c1 * _LAT_C_ + c0].conj();
+          }
+          dest1[c0] += tmp0;
+          dest1[c0 + _LAT_1C_] += tmp1;
+          dest1[c0 + _LAT_2C_] -= tmp1.multi_i(dagger_val);
+          dest1[c0 + _LAT_3C_] -= tmp0.multi_i(dagger_val);
+        }
+      }
+    }
+    {
+      // x+1
+      move_forward(move, x, lat_x);
+      tmp_U = (origin_U + (_X_ + (parity)*_LAT_CCD_) * lat_xyzt);
+      get_u(U, tmp_U, lat_xyzt);
+      {
+        tmp_src = (origin_src0 + move * lat_y * lat_z * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_f_x < 0) &
+            (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_FORWARD_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] - src[c1 + _LAT_3C_].multi_i(dagger_val)) *
+                    U[c0 * _LAT_C_ + c1];
+            tmp1 +=
+                (src[c1 + _LAT_1C_] - src[c1 + _LAT_2C_].multi_i(dagger_val)) *
+                U[c0 * _LAT_C_ + c1];
+          }
+          dest0[c0] += tmp0;
+          dest0[c0 + _LAT_1C_] += tmp1;
+          dest0[c0 + _LAT_2C_] += tmp1.multi_i(dagger_val);
+          dest0[c0 + _LAT_3C_] += tmp0.multi_i(dagger_val);
+        }
+      }
+      {
+        tmp_src = (origin_src1 + move * lat_y * lat_z * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_f_x < 0) &
+            (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_FORWARD_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] - src[c1 + _LAT_3C_].multi_i(dagger_val)) *
+                    U[c0 * _LAT_C_ + c1];
+            tmp1 +=
+                (src[c1 + _LAT_1C_] - src[c1 + _LAT_2C_].multi_i(dagger_val)) *
+                U[c0 * _LAT_C_ + c1];
+          }
+          dest1[c0] += tmp0;
+          dest1[c0 + _LAT_1C_] += tmp1;
+          dest1[c0 + _LAT_2C_] += tmp1.multi_i(dagger_val);
+          dest1[c0 + _LAT_3C_] += tmp0.multi_i(dagger_val);
+        }
+      }
+    }
+  }
+#endif
+#ifdef __Y__
+  {   // y part
+    {
+      move_backward(move, y, lat_y);
+      tmp_U = (origin_U + move * lat_z * lat_t +
+               (_Y_ + (1 - parity) * _LAT_CCD_) * lat_xyzt);
+      get_u(U, tmp_U, lat_xyzt);
+      {
+        tmp_src = (origin_src0 + move * lat_z * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_b_y < 0) &
+            (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_BACK_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] - src[c1 + _LAT_3C_].multi_none(dagger_val)) *
+                    U[c1 * _LAT_C_ + c0].conj();
+            tmp1 +=
+                (src[c1 + _LAT_1C_] + src[c1 + _LAT_2C_].multi_none(dagger_val)) *
+                U[c1 * _LAT_C_ + c0].conj();
+          }
+          dest0[c0] += tmp0;
+          dest0[c0 + _LAT_1C_] += tmp1;
+          dest0[c0 + _LAT_2C_] += tmp1.multi_none(dagger_val);
+          dest0[c0 + _LAT_3C_] -= tmp0.multi_none(dagger_val);
+        }
+      }
+      {
+        tmp_src = (origin_src1 + move * lat_z * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_b_y < 0) &
+            (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_BACK_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] - src[c1 + _LAT_3C_].multi_none(dagger_val)) *
+                    U[c1 * _LAT_C_ + c0].conj();
+            tmp1 +=
+                (src[c1 + _LAT_1C_] + src[c1 + _LAT_2C_].multi_none(dagger_val)) *
+                U[c1 * _LAT_C_ + c0].conj();
+          }
+          dest1[c0] += tmp0;
+          dest1[c0 + _LAT_1C_] += tmp1;
+          dest1[c0 + _LAT_2C_] += tmp1.multi_none(dagger_val);
+          dest1[c0 + _LAT_3C_] -= tmp0.multi_none(dagger_val);
+        }
+      }
+    }
+    {
+      // y+1
+      move_forward(move, y, lat_y);
+      tmp_U = (origin_U + (_Y_ + (parity)*_LAT_CCD_) * lat_xyzt);
+      get_u(U, tmp_U, lat_xyzt);
+      {
+        tmp_src = (origin_src0 + move * lat_z * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_f_y < 0) &
+            (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_FORWARD_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] + src[c1 + _LAT_3C_].multi_none(dagger_val)) *
+                    U[c0 * _LAT_C_ + c1];
+            tmp1 +=
+                (src[c1 + _LAT_1C_] - src[c1 + _LAT_2C_].multi_none(dagger_val)) *
+                U[c0 * _LAT_C_ + c1];
+          }
+          dest0[c0] += tmp0;
+          dest0[c0 + _LAT_1C_] += tmp1;
+          dest0[c0 + _LAT_2C_] -= tmp1.multi_none(dagger_val);
+          dest0[c0 + _LAT_3C_] += tmp0.multi_none(dagger_val);
+        }
+      }
+      {
+        tmp_src = (origin_src1 + move * lat_z * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_f_y < 0) &
+            (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_FORWARD_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] + src[c1 + _LAT_3C_].multi_none(dagger_val)) *
+                    U[c0 * _LAT_C_ + c1];
+            tmp1 +=
+                (src[c1 + _LAT_1C_] - src[c1 + _LAT_2C_].multi_none(dagger_val)) *
+                U[c0 * _LAT_C_ + c1];
+          }
+          dest1[c0] += tmp0;
+          dest1[c0 + _LAT_1C_] += tmp1;
+          dest1[c0 + _LAT_2C_] -= tmp1.multi_none(dagger_val);
+          dest1[c0 + _LAT_3C_] += tmp0.multi_none(dagger_val);
+        }
+      }
+    }
+  }
+#endif
+#ifdef __Z__
+  {   // z part
+    {
+      move_backward(move, z, lat_z);
+      tmp_U = (origin_U + move * lat_t +
+               (_Z_ + (1 - parity) * _LAT_CCD_) * lat_xyzt);
+      get_u(U, tmp_U, lat_xyzt);
+      {
+        tmp_src = (origin_src0 + move * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_b_z < 0) &
+            (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_BACK_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] + src[c1 + _LAT_2C_].multi_i(dagger_val)) *
+                    U[c1 * _LAT_C_ + c0].conj();
+            tmp1 +=
+                (src[c1 + _LAT_1C_] - src[c1 + _LAT_3C_].multi_i(dagger_val)) *
+                U[c1 * _LAT_C_ + c0].conj();
+          }
+          dest0[c0] += tmp0;
+          dest0[c0 + _LAT_1C_] += tmp1;
+          dest0[c0 + _LAT_2C_] -= tmp0.multi_i(dagger_val);
+          dest0[c0 + _LAT_3C_] += tmp1.multi_i(dagger_val);
+        }
+      }
+      {
+        tmp_src = (origin_src1 + move * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_b_z < 0) &
+            (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_BACK_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] + src[c1 + _LAT_2C_].multi_i(dagger_val)) *
+                    U[c1 * _LAT_C_ + c0].conj();
+            tmp1 +=
+                (src[c1 + _LAT_1C_] - src[c1 + _LAT_3C_].multi_i(dagger_val)) *
+                U[c1 * _LAT_C_ + c0].conj();
+          }
+          dest1[c0] += tmp0;
+          dest1[c0 + _LAT_1C_] += tmp1;
+          dest1[c0 + _LAT_2C_] -= tmp0.multi_i(dagger_val);
+          dest1[c0 + _LAT_3C_] += tmp1.multi_i(dagger_val);
+        }
+      }
+    }
+    {
+      // z+1
+      move_forward(move, z, lat_z);
+      tmp_U = (origin_U + (_Z_ + (parity)*_LAT_CCD_) * lat_xyzt);
+      get_u(U, tmp_U, lat_xyzt);
+      {
+        tmp_src = (origin_src0 + move * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_f_z < 0) &
+            (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_FORWARD_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] - src[c1 + _LAT_2C_].multi_i(dagger_val)) *
+                    U[c0 * _LAT_C_ + c1];
+            tmp1 +=
+                (src[c1 + _LAT_1C_] + src[c1 + _LAT_3C_].multi_i(dagger_val)) *
+                U[c0 * _LAT_C_ + c1];
+          }
+          dest0[c0] += tmp0;
+          dest0[c0 + _LAT_1C_] += tmp1;
+          dest0[c0 + _LAT_2C_] += tmp0.multi_i(dagger_val);
+          dest0[c0 + _LAT_3C_] -= tmp1.multi_i(dagger_val);
+        }
+      }
+      {
+        tmp_src = (origin_src1 + move * lat_t);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_f_z < 0) &
+            (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_FORWARD_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] - src[c1 + _LAT_2C_].multi_i(dagger_val)) *
+                    U[c0 * _LAT_C_ + c1];
+            tmp1 +=
+                (src[c1 + _LAT_1C_] + src[c1 + _LAT_3C_].multi_i(dagger_val)) *
+                U[c0 * _LAT_C_ + c1];
+          }
+          dest1[c0] += tmp0;
+          dest1[c0 + _LAT_1C_] += tmp1;
+          dest1[c0 + _LAT_2C_] += tmp0.multi_i(dagger_val);
+          dest1[c0 + _LAT_3C_] -= tmp1.multi_i(dagger_val);
+        }
+      }
+    }
+  }
+#endif
+#ifdef __T__
+  { // t part
+    {
+      // t-1
+      move_backward_t(move, t, lat_t, eo, parity);
+      tmp_U = (origin_U + move + (_T_ + (1 - parity) * _LAT_CCD_) * lat_xyzt);
+      get_u(U, tmp_U, lat_xyzt);
+      {
+        tmp_src = (origin_src0 + move);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_b_t < 0) &
+            ((2 * t + (eo ^ parity)) ==
+             params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_BACK_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] + src[c1 + _LAT_2C_].multi_none(dagger_val)) *
+                    U[c1 * _LAT_C_ + c0].conj();
+            tmp1 +=
+                (src[c1 + _LAT_1C_] + src[c1 + _LAT_3C_].multi_none(dagger_val)) *
+                U[c1 * _LAT_C_ + c0].conj();
+          }
+          dest0[c0] += tmp0;
+          dest0[c0 + _LAT_1C_] += tmp1;
+          dest0[c0 + _LAT_2C_] += tmp0.multi_none(dagger_val);
+          dest0[c0 + _LAT_3C_] += tmp1.multi_none(dagger_val);
+        }
+      }
+      {
+        tmp_src = (origin_src1 + move);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_b_t < 0) &
+            ((2 * t + (eo ^ parity)) ==
+             params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_BACK_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] + src[c1 + _LAT_2C_].multi_none(dagger_val)) *
+                    U[c1 * _LAT_C_ + c0].conj();
+            tmp1 +=
+                (src[c1 + _LAT_1C_] + src[c1 + _LAT_3C_].multi_none(dagger_val)) *
+                U[c1 * _LAT_C_ + c0].conj();
+          }
+          dest1[c0] += tmp0;
+          dest1[c0 + _LAT_1C_] += tmp1;
+          dest1[c0 + _LAT_2C_] += tmp0.multi_none(dagger_val);
+          dest1[c0 + _LAT_3C_] += tmp1.multi_none(dagger_val);
+        }
+      }
+    }
+    {
+      // t+1
+      move_forward_t(move, t, lat_t, eo, parity);
+      tmp_U = (origin_U + (_T_ + (parity)*_LAT_CCD_) * lat_xyzt);
+      get_u(U, tmp_U, lat_xyzt);
+      {
+        tmp_src = (origin_src0 + move);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_f_t < 0) &
+            ((2 * t + (eo ^ parity)) ==
+             params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_FORWARD_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] - src[c1 + _LAT_2C_].multi_none(dagger_val)) *
+                    U[c0 * _LAT_C_ + c1];
+            tmp1 +=
+                (src[c1 + _LAT_1C_] - src[c1 + _LAT_3C_].multi_none(dagger_val)) *
+                U[c0 * _LAT_C_ + c1];
+          }
+          dest0[c0] += tmp0;
+          dest0[c0 + _LAT_1C_] += tmp1;
+          dest0[c0 + _LAT_2C_] -= tmp0.multi_none(dagger_val);
+          dest0[c0 + _LAT_3C_] -= tmp1.multi_none(dagger_val);
+        }
+      }
+      {
+        tmp_src = (origin_src1 + move);
+        get_src(src, tmp_src, lat_xyzt);
+        const int negate_hop = (hop_f_t < 0) &
+            ((2 * t + (eo ^ parity)) ==
+             params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_FORWARD_]);
+        for (int i = 0; i < _LAT_SC_; i++) {
+          src[i] = negate_hop ? -src[i] : src[i];
+        }
+        for (int c0 = 0; c0 < _LAT_C_; c0++) {
+          tmp0 = zero;
+          tmp1 = zero;
+          for (int c1 = 0; c1 < _LAT_C_; c1++) {
+            tmp0 += (src[c1] - src[c1 + _LAT_2C_].multi_none(dagger_val)) *
+                    U[c0 * _LAT_C_ + c1];
+            tmp1 +=
+                (src[c1 + _LAT_1C_] - src[c1 + _LAT_3C_].multi_none(dagger_val)) *
+                U[c0 * _LAT_C_ + c1];
+          }
+          dest1[c0] += tmp0;
+          dest1[c0 + _LAT_1C_] += tmp1;
+          dest1[c0 + _LAT_2C_] -= tmp0.multi_none(dagger_val);
+          dest1[c0 + _LAT_3C_] -= tmp1.multi_none(dagger_val);
+        }
+      }
+    }
+  }
+#endif
+  if (ApplyClover) {
+    LatticeComplex<T> *origin_clover =
+        ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
+    LatticeComplex<T> tmp0[_LAT_SC_];
+    LatticeComplex<T> tmp1[_LAT_SC_];
+    get_vals(tmp0, zero, _LAT_SC_);
+    get_vals(tmp1, zero, _LAT_SC_);
+    // Stream one full Clover row at a time.  The generic entry point accepts
+    // arbitrary caller-supplied Clover matrices, so do not assume the sparse
+    // structure produced by make_clover().  Avoid materializing a 144-element
+    // local array while preserving the complete 12x12 multiply.
+    if (block_diagonal) {
+      for (int row = 0; row < _LAT_SC_; ++row) {
+        const int column_base = (row / 6) * 6;
+        for (int column = column_base; column < column_base + 6; ++column) {
+          const LatticeComplex<T> clover_entry =
+              origin_clover[(row * _LAT_SC_ + column) * lat_xyzt];
+          tmp0[row] += clover_entry * dest0[column];
+          tmp1[row] += clover_entry * dest1[column];
+        }
+      }
+    } else {
+      for (int row = 0; row < _LAT_SC_; ++row) {
+        for (int column = 0; column < _LAT_SC_; ++column) {
+          const LatticeComplex<T> clover_entry =
+              origin_clover[(row * _LAT_SC_ + column) * lat_xyzt];
+          tmp0[row] += clover_entry * dest0[column];
+          tmp1[row] += clover_entry * dest1[column];
+        }
+      }
+    }
+    give_dest(origin_dest0, tmp0, lat_xyzt);
+    give_dest(origin_dest1, tmp1, lat_xyzt);
+  } else {
+    give_dest(origin_dest0, dest0, lat_xyzt);
+    give_dest(origin_dest1, dest1, lat_xyzt);
+  }
+}
 template <typename T>
 __global__ void wilson_dslash_inside(void *device_U, void *device_src,
                                      void *device_dest, void *device_params) {
@@ -1635,6 +2199,38 @@ wilson_dslash_t_recv(void *device_U, void *device_dest, void *device_params,
 // LatticeComplex<double> ↔ _LAT_C128_ (complex128)
 // These are the only two precision modes currently used.
 //@@@CUDA_TEMPLATE_FOR_DEVICE@@@
+template __global__ void wilson_dslash_dual<double, false, false>(
+    void *device_U, void *device_src0, void *device_dest0, void *device_src1,
+    void *device_dest1, void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash_dual<double, false, true>(
+    void *device_U, void *device_src0, void *device_dest0, void *device_src1,
+    void *device_dest1, void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash_dual<double, true, false>(
+    void *device_U, void *device_src0, void *device_dest0, void *device_src1,
+    void *device_dest1, void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash_dual<double, true, true>(
+    void *device_U, void *device_src0, void *device_dest0, void *device_src1,
+    void *device_dest1, void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash_dual<float, false, false>(
+    void *device_U, void *device_src0, void *device_dest0, void *device_src1,
+    void *device_dest1, void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash_dual<float, false, true>(
+    void *device_U, void *device_src0, void *device_dest0, void *device_src1,
+    void *device_dest1, void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash_dual<float, true, false>(
+    void *device_U, void *device_src0, void *device_dest0, void *device_src1,
+    void *device_dest1, void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash_dual<float, true, true>(
+    void *device_U, void *device_src0, void *device_dest0, void *device_src1,
+    void *device_dest1, void *device_params, void *device_clover,
+    bool block_diagonal);
 template __global__ void wilson_dslash<double, false, false>(
     void *device_U, void *device_src, void *device_dest, void *device_params,
     void *device_clover, bool block_diagonal);

@@ -2170,3 +2170,116 @@
 - 证据：`data/tmp/mg-dotpair-20261221/`（A/B 报告、资产、slurm-76284667.log）、
   `data/tmp/mg-dotpair-stats-20261221/`、
   `data/tmp/quick-gate-dotpair-20261221/quick.json`。
+
+## 83. 正结果：tagged stencil dual-run 融合 Wilson dslash（2026-12-21，CUDA 源码；候选库 `32f8b7ef…`，最终主线库 `fed9bcc27952d12ac046c57c1d85e972090a2cd284a0e34e8ea628f14c4e4304`）
+
+- 动机 / 发现：tagged stencil builder 对每个 probe 的 33 个 run 逐 run 执行
+  fill→dslash1→dslash2；每个 run 的 dslash 都重复读取同一份 gauge
+  （压缩 6 复数/link，384 B/site）和 dslash1 的同一 Clover inverse
+  （576 B/site），而每个 run 的 hop 算术与 Clover 矩阵乘保持原顺序即可。
+  单 run 的 `wilson_dslash<T,ApplyClover,HopPhase>` 已无 spill，但双 run
+  成对可将固定 gauge/Clover 流量减半。
+- 改动：
+  - `cpp/cuda/qcu/src/wilson_dslash.cu` 新增
+    `wilson_dslash_dual<T, ApplyClover, HopPhase>`（`__launch_bounds__(256,
+    sizeof(LatticeComplex<T>) <= 8 ? 2 : 1)`）及 8 个显式实例，
+    `include/wilson_dslash.h` 声明。每 hop 先 `move/get_u` 一次 gauge，
+    再依次为 run0/run1 加载源（per-run 复用原 branchless hop-phase
+    取负）并累加 `dest0/dest1`；Clover epilogue 每 `(row,col)` 只读一次
+    `clover_entry` 同时更新 `tmp0/tmp1`；`ApplyClover=false` 直接写两组
+    dest。两 run 的 hop 累积与 Clover 行列顺序与原单 run 核一致。
+  - `cpp/cuda/qcu/src/multigrid.cu` 的 S-basis tagged 循环在 float
+    （`sizeof(LatticeComplex<T>)<=8`）且 `fuse_inverse` 的路径上改成两 run
+    一组：fill×2 → dslash1 dual → dslash2 dual；利用 `even_inverse` 原本
+    空闲的另一 parity slot 保存第二 run（零额外显存分配）；33 runs =
+    16 对 + 1 个单 run（单 run 走原核保持兼容）；dense Clover 回退与
+    c128（double）保持逐 run 单核。
+  - gfx906 元数据：float dual Clover `<true,true/false>` **122 VGPR、
+    0 spill、0 private**（2 blocks/SM 不变）；non-Clover
+    `<false,true/false>` **128 VGPR、5 spill、private 24 B**（launch_bounds
+    限制把原 134/135 VGPR 的 1 block/SM 压回 2 blocks/SM）；double
+    dual 216–254 VGPR（仅编译保留，生产默认层级不使用）。
+- 正确性：
+  - 76287181：L8 单 rank 与 L16 4-rank 的 `lonv/hnn/hdg/sit` 全部逐位相同。
+  - 76287542（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:03:19，MaxRSS
+    8.8 GiB）：L24 与 L32 4-rank 的 `lonv/hnn/hdg/sit` 与基线库
+    `2892658b…` 全部 4 rank×4 数据集逐位相同（`L24_ALL_BITWISE` /
+    `L32_ALL_BITWISE`）。全部 PASS、`gate_events=0`；仅 l32 cand_2 出现
+    一次已知偶发 outer FGMRES-GATE（gate_events=1、gate_disabled=True、
+    1162 it、真残差 6.309e-10 PASS；资产逐位相同证明非 dual 数据差异，
+    与 §78/§81 记录的既有 sporadic gate 同源）。
+- 同节点 ABBA A/B（76287181，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed
+  00:10:45，MaxRSS 13.9 GiB；基线 `2892658b…` vs candidate `32f8b7ef…`）：
+  - L24：stencil_seconds base 0.9776/0.9750（med **0.9763**）→ cand
+    0.9145/0.9207（med **0.9176**，**−0.0587 s / −6.01%**）；
+    stencil_total 1.0884/1.1345（1.1114）→ 1.0875/1.0136（1.0505，
+    −5.48%）；setup total 4.8469/4.8180（4.8325）→ 4.7782/4.5785
+    （4.6784，−3.19%；其中 null_s 3.0008→2.8727 的 −4.27% 属行序/时钟
+    噪声，本改动不触及 null builder，权威增量为 stencil_seconds）；
+    迭代 107/108 vs 109/110，真残差 5.737/5.973e-10 vs 5.998/6.225e-10，
+    solve 3.410/3.202 vs 3.271/3.276 s，全部 PASS/gate0。
+  - L32：stencil_seconds base 2.7951/2.8185（med **2.8068**）→ cand
+    2.6605/2.6558（med **2.6582**，**−0.1486 s / −5.29%**）；
+    stencil_total 2.9908/3.1588（3.0748）→ 3.1811/2.9702（3.0756，
+    +0.03% 噪声）；setup total 11.5138/11.4058（11.4598）→
+    11.4780/11.8527（11.6654，+1.79%；lonv 中位 1.043→1.190 +14%、
+    clover 0.276→0.322 +17% 为进程/节点抖动，与 dual 无关；stencil 相位
+    为干净判据）；迭代 143/136 vs 139/1162（cand_2 gate1），真残差
+    5.844/6.245e-10 vs 5.733/6.309e-10，全部 PASS。
+  - `PYQCU_MG_STENCIL_PROF=1` 分相（4 rank median）：L24 base
+    fill=0.0575 dslash1=0.335 dslash2=0.234 contract=0.370 → cand
+    fill=0.053 dslash1=**0.270（−19.4%）** dslash2=**0.221（−5.6%）**
+    contract=0.370；dslash 合计 0.569→0.491（−13.7%）。L32 base
+    fill=0.121 dslash1=0.8365 dslash2=0.574 contract=1.208 → cand
+    fill=0.113 dslash1=**0.694（−17.0%）** dslash2=**0.555（−3.3%）**
+    contract=1.210；dslash 合计 1.4105→1.249（−11.5%）。收益集中在
+    dslash1（gauge+Clover 固定流量减半），dslash2 只减半 gauge（且
+    non-Clover 有 5 spill，收益较小）。
+  - 小格：L8 单 rank stencil_seconds 0.0726→0.0678（−6.6%）、total
+    0.3867→0.3647；L16 4-rank stencil_seconds 0.2368→0.2236（−5.6%）、
+    total 1.1949→1.1158；全部 PASS/gate0，资产逐位相同。
+- 最终主线验证：最终库 `fed9bcc27952d12ac046c57c1d85e972090a2cd284a0e34e8ea628f14c4e4304`
+  （主线 `cpp/cuda/qcu` 用最终源码重编并 stage 到 `pyqcu/cuda/libqcu.so`，两处
+  sha 相同）三样本 76288064（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:04:46，
+  MaxRSS 12.5 GiB）：
+  - L24 setup total 4.9917 / 4.6443 / 4.7417 s，median **4.7417**（min
+    4.6443 / max 4.9917）；null_s median 2.9333（2.9263–2.9507）、null_total
+    median 3.2905、lonv median 0.3194（0.2647–0.3926）、stencil_seconds
+    median **0.9164**（0.9143–0.9202）、stencil_total median 1.0791
+    （1.0232–1.1275）；迭代 107/109/109，真残差 5.221/5.349/5.596e-10，
+    solve median 3.2348 s；全部 PASS/gate0。
+  - L32 setup total 11.9367 / 11.8782 / 11.1327 s，median **11.8782**（min
+    11.1327 / max 11.9367）；null_s median 6.7112（6.5255–6.8978）、null_total
+    median 7.4776、lonv median 0.8496（0.8462–1.1031）、stencil_seconds
+    median **2.6668**（2.6574–2.6700）、stencil_total median 3.2316
+    （3.1341–3.4217）；迭代 136/134/134，真残差 6.114/5.849/5.693e-10，
+    solve median 8.5660 s；全部 PASS/gate0。
+  - 与上一最终库三样本 76285850（L24 4.7371 / L32 11.3038，stencil_seconds
+    0.9760 / 2.8126）比较：stencil_seconds 分别 **−0.0596 s（−6.1%）** /
+    **−0.1458 s（−5.2%）**，稳定复现 ABBA。L24 total median 持平（4.7417 vs
+    4.7371：null_s +0.031、lonv −0.0007 抵消 stencil −0.06）；L32 total
+    median 11.8782 属进程级开销/行间噪声上偏（stencil_total − stencil_seconds
+    本轮 0.47–0.75 s vs 上轮 0.19–0.26 s，lonv 0.846–1.103；best sample
+    11.1327 已低于上轮 min 11.2975）。按纪律不把含未受控进程开销的总量中位数
+    当作回退；权威判据为同作业 ABBA stencil_seconds −6.01% / −5.29% 与
+    L8/L16/L24/L32 全部资产逐位相同。
+  - L16 最终库 c64 smoke（76288064）：PASS 47 it / 6.053e-10 / total 1.1793 s /
+    stencil_seconds 0.2237 s / gate0；4 rank×4 数据集与 dual A/B 基线逐位相同
+    （`L16_FINAL_ALL_BITWISE`）。
+  - 正式快速门 76288270（c10r3n02，1 task×4 CPU/1 DCU，Elapsed 00:03:29，
+    MaxRSS 3.7 GiB）：**30/30 PASS**（0 skip/0 fail/0 error/0 timeout，
+    194.75 s，c64 8×8×8×16；`quick.json` 与 `slurm-76288270.log`）
+- 资源台账：76286413（bench pinned，4 CPU/1 DCU，00:00:17，0.23 GiB）；
+  76286442（bench gauge parity，4 CPU/1 DCU，00:00:08，0.45 GiB）；
+  76286502（bench gauge path，4 CPU/1 DCU，00:00:11，0.60 GiB）；
+  76287181（16 CPU/4 DCU，00:10:45，13.9 GiB）；76287542（16 CPU/4 DCU，
+  00:03:19，8.8 GiB）；76288064（16 CPU/4 DCU，00:04:46，12.5 GiB）；
+  76288270（4 CPU/1 DCU，00:03:29，3.7 GiB）；两次全量
+  编译（候选 qcu-dual 与最终主线）在登录节点 `-j8` 完成；
+  `squeue -u $USER` 结束后为空。
+- 证据：`data/tmp/mg-dual-20261221/`（A/B 报告、L8/L16 资产、stdout
+  stencil phases、slurm-76287181.log）、`data/tmp/mg-dual-assets-20261221/`
+  （L24/L32 资产逐位对照）、`data/tmp/mg-dual-stats-20261221/`、
+  `data/tmp/quick-gate-dual-20261221/quick.json`；benchmark 证据
+  `data/tmp/bench-pinned-20261221`、`data/tmp/bench-gauge-parity-20261221`、
+  `data/tmp/bench-gauge-path-20261221`。

@@ -314,6 +314,30 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   **30/30 PASS**（182.99 s）；默认三样本 76272375（c10r3n12）L24 setup
   median **4.966 s**（4.965–5.031）、L32 **12.021 s**（11.900–12.115），
   全部 PASS/gate0。
+- **2026-12-21 正结果：tagged stencil dual-run 融合 Wilson dslash
+  （`logs/v202612152206.txt` §83）**：`wilson_dslash.cu` 新增
+  `wilson_dslash_dual<T,ApplyClover,HopPhase>`（`__launch_bounds__(256,
+  sizeof(LatticeComplex<T>)<=8 ? 2 : 1)`），每 hop 只读一次 gauge、Clover
+  epilogue 每 (row,col) 只读一次，顺序更新两 run 的 dest，保持逐 run
+  算术顺序；`multigrid.cu` S-basis float+fuse_inverse 路径每两 run 成对
+  （复用 `even_inverse` 空闲 parity slot，零额外显存；33 runs=16 对+1 单）。
+  float Clover dual 122 VGPR/0 spill/private0，non-Clover 128 VGPR/5 spill
+  （非 Clover单 run 102 VGPR）；double 保持单 run。L8/L16/L24/L32 全部
+  4 数据集×4 rank 资产与基线 `2892658b…` 逐位相同；同节点 ABBA 76287181
+  （c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:10:45，MaxRSS 13.9 GiB）：
+  L24 stencil_seconds 0.9763→0.9176 s（−6.01%，dslash1 −19.4%、dslash2
+  −5.6%）、stencil_total 1.1114→1.0505（−5.48%）、setup total
+  4.8325→4.6784（−3.19%，含 null 噪声）；L32 stencil_seconds
+  2.8068→2.6582 s（−5.29%，dslash1 −17.0%、dslash2 −3.3%）、
+  stencil_total 3.0748→3.0756（+0.03% 噪声）、setup total 11.4598→11.6654（+1.79%，由
+  lonv/clover 噪声主导）；全部 PASS（l32_cand_2 偶发已知 gate1 1162 it
+  PASS，资产逐位证明了非数据差异）。最终库
+  `fed9bcc2…` 三样本 76288064（c10r3n11）：L24 setup median 4.7417 s
+  （stencil_seconds **0.9164**，stencil_total 1.0791）、L32 median 11.8782 s
+  （stencil_seconds **2.6668**，best sample total 11.1327；L32 total 中位数受
+  stencil_total−stencil_seconds 0.47–0.75 s 进程开销/行噪声上偏，stencil 相位
+  与 ABBA 一致），全部 PASS/gate0；L16 最终库资产逐位相同；正式快速门
+  76288270（c10r3n02，00:03:29，3.7 GiB）**30/30 PASS**（194.75 s）。
 - **2026-12-21 正结果：分布式 BiCGStab 成对点积融合 kernel
   （`logs/v202612152206.txt` §82）**：`lattice_cuda.cu` 新增
   `qcu_bypass_dot_pair_kernel<T,256>` 与 `_cublasDotPair<T>`，在保持
