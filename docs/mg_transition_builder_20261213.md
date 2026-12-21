@@ -314,6 +314,10 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   **30/30 PASS**（182.99 s）；默认三样本 76272375（c10r3n12）L24 setup
   median **4.966 s**（4.965–5.031）、L32 **12.021 s**（11.900–12.115），
   全部 PASS/gate0。
+- **2026-12-21 负结果（非逐位）：demux 预计算 M=N^{-1}T^H（`logs/v202612152206.txt`
+  §90，已回退）**：33 线程并行解 M 再乘 q，L32 stencil_seconds −1.70%、
+  L24 −0.29%，但 L16 4-rank 资产出现 1e-11–4.7e-10 的 double 舍入差异
+  （L8 逐位）；违反逐位资产门，不采纳，保持 `39ab2005…`。
 - **2026-12-21 负结果：probe source AoS + staging 重排（`logs/v202612152206.txt`
   §89，已回退）**：probe_fill 增写 AoS probe source、contract probe_shared
   改 comp-fastest（另试 s_shared staging 重排）；L8 资产逐位，但 profile

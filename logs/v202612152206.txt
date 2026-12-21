@@ -2618,3 +2618,27 @@
 - 结论：L24 明确退化、L32 小幅收益不稳定，已 `git checkout` 回退两处源码，
   最终库保持 `39ab2005…`（`5c4fe47d`，§88）。probe source 占比仅 ~2.5%
   contract 流量，不值得引入额外写与 L2 干扰。
+
+## §90 2026-12-21 负结果（非逐位）：GPU demux 预计算 M = N^{-1} T^H
+
+- 动机：GPU demux（`multigrid_quda_demux.h`）每个 coarse site 对 256 个
+  (out,in) 逐个求解 N x = T^H q（其中 N=T†T）。把 M=N^{-1}T† 预先算成
+  nb×33 矩阵（33 个线程并行 solve，写回 tagc 覆盖区，不增共享内存），
+  每个 oi 只做 M·q（nb×33 乘加）再分配，可把每块复算的 forward/back
+  substitution 去掉（每块算术量 ~557k→~315k 复 double），且 q 重读顺序
+  不变。
+- 实现验证：初版只解 `tid<nb` 列，L8 nb<33 时漏 33 列导致全部资产大错
+  （smoke 76305064：hnn maxabs 7.45、sit 40.4）；修为 `tid<33` 后 L8 单
+  rank 资产逐位相同（smoke 76305211）；但 L16 4-rank 输出出现 double
+  舍入差异（L16 A/B `COMPARE`：rank0 hnn 4.657e-10/hdg 2.910e-11/sit
+  2.328e-10；rank1-3 hnn/hdg ~2.9e-11–1.2e-10），lonv 仍逐位。
+- 性能：profile 76305278（c10r3n11，4 tasks×4 CPU/4 DCU，00:03:15，
+  MaxRSS 12.1 GiB）L32 stencil_s 2.0422→2.0179、L24 0.7220→0.7218；
+  ABBA 76305421（c10r3n11，4 tasks×4 CPU/4 DCU，00:10:30，MaxRSS
+  16.95 GiB）：L24 stencil_seconds 0.7000/0.7000→0.6974/0.6986
+  （−0.29%）；L32 2.0257/2.0302→1.9954/1.9917（**−1.70%**）；全部 PASS。
+- 结论：有 ~1–2% L32 收益，但改变 double 累加/求解组合顺序导致 L16/L24/
+  L32 stencil 资产非逐位（float cast 边界 ulp），违反本项目“全部资产逐位
+  相同”的发布门槛；不采纳，源码已 `git checkout` 回退，最终库保持
+  `39ab2005…`（`5c4fe47d`）。若以后要做，需要保持逐 oi solve 的运算顺序
+  或显式容差发布门。

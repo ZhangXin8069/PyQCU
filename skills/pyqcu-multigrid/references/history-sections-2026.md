@@ -128,6 +128,10 @@
   -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
   无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
   kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
+- **负结果（非逐位）：demux 预计算 M=N^{-1}T^H（2026-12-21，
+  `logs/v202612152206.txt` §90，已回退）**：33 线程解 M 再乘 q，
+  L32 stencil_s −1.70%、L24 −0.29%，但 L16 4-rank 资产产生 ~1e-11–4.7e-10
+  double 舍入差异；违反逐位资产门，不采纳，保持 `39ab2005…`。
 - **负结果：probe source AoS + staging 重排（2026-12-21，
   `logs/v202612152206.txt` §89，已回退）**：probe_fill 增写 AoS
   probe source、contract probe_shared 改 comp-fastest；L8 资产逐位，但

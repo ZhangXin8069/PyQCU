@@ -99,6 +99,11 @@
 > 抵消（库 sha 不变）。资产剖面 76297785：H2D null copy 0.04/0.08 s、
 > ortho 0.033/0.091 s、stencil 0.711/2.053 s。最终库保持 `dc7c16e9…`。
 >
+> **2026-12-21 负结果（§90，非逐位，已回退）**：GPU demux 预计算
+> `M=N^{-1}T^H`（33 线程 solve 写回 tagc 覆盖区）使 L32 stencil_s −1.70%、
+> L24 −0.29%，但 L16 4-rank 资产出现 1e-11–4.7e-10 double 舍入差异
+> （L8 逐位），违反资产逐位门，不采纳；最终库保持 `39ab2005…`。
+>
 > **2026-12-21 负结果（§89，已回退）**：probe source AoS（probe_fill 额外写
 > 未用 parity 半区）+ contract probe_shared/staging 重排；L8 资产逐位，但
 > profile 76304116/76304279 L24 contract +8.5–8.7%、L32 −2.5–2.7%、
