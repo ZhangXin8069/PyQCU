@@ -314,6 +314,12 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   **30/30 PASS**（182.99 s）；默认三样本 76272375（c10r3n12）L24 setup
   median **4.966 s**（4.965–5.031）、L32 **12.021 s**（11.900–12.115），
   全部 PASS/gate0。
+- **2026-12-21 负结果：contract chunk33/512 线程、dslash2 occupancy1、raw 复用
+  （`logs/v202612152206.txt` §87，均回退）**：contract 单 chunk33（tile4/tile3）
+  155 VGPR 迫使 1 block/SM，L32 contract 0.925→1.290（+39.5%）；512 threads
+  115 VGPR 但粗点并发减半，L32 contract +9.1%；原 dual dslash `(256,1)` 0
+  spill 但 dslash2 L32 +2.0%，中性/负；显式 raw[12] 复用因 LLVM 已 CSE 生成
+  完全相同的库 sha。另测得资产 H2D copy 0.04/0.08 s、ortho 0.033/0.091 s。
 - **2026-12-21 正结果：dual_null 去 spill（launch_bounds 2→1 blocks/SM）
   （`logs/v202612152206.txt` §86）**：§85 的 `wilson_dslash_dual_null`
   在 `(256,2)` 下 128 VGPR + spill 41/43/private 100 B，无约束诊断需求

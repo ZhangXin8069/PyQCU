@@ -2481,3 +2481,44 @@
   （最终三样本，4 tasks×4 CPU/4 DCU，00:04:23，14.86 GiB）；76295969
   （快速门，4 CPU/1 DCU，00:04:15，3.56 GiB）。两次规范
   clean 全量编译（§85 与 §86 最终）在登录节点 `-j8` 完成；队列结束为空。
+
+## §87 2026-12-21 负结果与资产开销剖面（contract 分块/线程、dual 占用、raw CSE）
+
+- 实验一：contract 单 chunk=33（消除第二 chunk 对 nullv/clover 的重复读，理论
+  源流 −29%）：
+  - tile4/chunk33：155 VGPR、0 spill、private0（原 tile8/chunk17 124 VGPR、
+    2 blocks/SM），占用降为 1 block/SM。profile 76296577（c10r3n11，
+    4 tasks×4 CPU/4 DCU，Elapsed 00:03:16，MaxRSS 11.97 GiB）：
+    contract L24 0.2995→0.3000（+0.2%）、L32 0.9250→1.2900（**+39.5%**）；
+    stencil_s L24 0.733→0.732、L32 2.0859→2.4494（+17.4%），负结果。
+  - tile3/chunk33 双缓冲（去掉 src_reg 与一个 sync）：仍 155 VGPR（1 block/SM，
+    shared 17,864B；SGPR spill 154）；尝试 `__launch_bounds__(256,2)` 后
+    128 VGPR + spill94/private112B。均未进入 A/B，已回退。
+- 实验二：contract 512 threads/block（`kMaxTasks` 3→2，115 VGPR、0 spill、
+  private0；1×512=8 waves 与 2×256 相同，但粗点并发块数减半）。profile
+  76298520（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:03:12，MaxRSS
+  15.12 GiB）：contract L24 0.3005→0.3055（+1.7%）、L32 0.9210→1.0045
+  （**+9.1%**）；stencil_s L24 0.7337→0.7398、L32 2.0813→2.1767
+  （+4.6%），负结果，已回退。
+- 实验三：原 `wilson_dslash_dual`（dslash2）改 `(256,1)`：资源 135/134 VGPR、
+  0 spill/private0（基线 128 VGPR + 5 spill/private24）。profile 76298207
+  （c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:03:17，MaxRSS 6.42 GiB）：
+  dslash2 L24 0.221→0.219（−0.9%）、L32 0.555→0.566（+2.0%）；stencil_s
+  L24 0.732→0.7317、L32 2.073→2.0774（+0.2%），中性/负，已回退。原因：
+  仅 5 个 spill，占用减半的代价抵消。
+- 实验四：null kernel 显式 raw[12] 在 runA/runB 间复用（原本打算减少一次
+  raw source 全局读）：重编后库 sha 与基线完全相同
+  `dc7c16e9fe243ffcc1919f32898a2e86916a222c4413ec08afa7f3df574a5af5`
+  ——LLVM 已跨 runA 计算 CSE 同一全局 load（runA/runB 之间无 global store，
+  give_dest 在 kernel 末尾），属于 no-op，已回退。
+- 资产 Python 开销剖面（临时 `PYQCU_MG_ASSET_PROF` 插桩已回退；76297785，
+  c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:01:22）：rank0 `build_coarse_assets`
+  L24 total 0.81-0.84 s = null H2D copy 0.038–0.057 + block ortho 0.033 +
+  stencil 0.711–0.713 + 其它 ~0.02–0.03；L32 total 2.27–2.37 s = null copy
+  0.078–0.105 + ortho 0.090–0.092 + stencil 2.048–2.067 + 其它 ~0.05–0.15。
+  §86 之后确实存在 `stencil_total−stencil_seconds` 0.12/0.23 s 的可测开销，
+  主要是 H2D 拷贝与 ortho；非之前噪声峰值 0.19/0.54。
+- 结论：上述四实验均负/no-op，源码已 `git checkout` 回退，最终库保持
+  `dc7c16e9…`（§86 提交 `af063073`）。后续若继续压 contract，需要不降低
+  block 并发的源流复用（例如共享内存内做 chunk 交叉，但当前 sums33+staging
+  超过 32 KB/block 的 2 blocks/SM 预算）。

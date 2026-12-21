@@ -128,6 +128,13 @@
   -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
   无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
   kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
+- **负结果：contract chunk33/512 线程、dslash2 occupancy1、raw 复用
+  （2026-12-21，`logs/v202612152206.txt` §87，均回退）**：contract 单
+  chunk33 tile4/tile3 155 VGPR→1 block/SM，L32 contract 0.925→1.290
+  （+39.5%）；512 threads 115 VGPR 但粗点并发减半，L32 +9.1%；原
+  `wilson_dslash_dual` `(256,1)` 0 spill 但 dslash2 L32 +2.0%；显式
+  raw[12] 复用与 LLVM 已有 CSE 等价（库 sha 不变）。资产 H2D copy
+  0.04/0.08 s、ortho 0.033/0.091 s（76297785）。
 - **正结果：dual_null 去 spill（2026-12-21，`logs/v202612152206.txt`
   §86）**：`wilson_dslash_dual_null` 由 `(256,2)` 的 128 VGPR + 41–43
   spill/private100 B 改为仅该 kernel `__launch_bounds__(256,1)`，资源

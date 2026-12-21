@@ -92,6 +92,13 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-21 负结果（§87，均回退）**：contract 单 chunk33（tile4/3）
+> 155 VGPR 降至 1 block/SM，L32 contract +39.5%；512 threads 115 VGPR
+> 但粗点并发减半，L32 contract +9.1%；原 dual dslash `(256,1)` 0 spill
+> 但 dslash2 L32 +2.0%（中性/负）；显式 raw[12] 复用被 LLVM 已有 CSE
+> 抵消（库 sha 不变）。资产剖面 76297785：H2D null copy 0.04/0.08 s、
+> ortho 0.033/0.091 s、stencil 0.711/2.053 s。最终库保持 `dc7c16e9…`。
+>
 > **2026-12-21 最新：dual_null 去 spill（§86；仍闭环）**：§85 的
 > `wilson_dslash_dual_null` 在 `(256,2)` 下 128 VGPR + spill 41/43/
 > private 100 B（无约束诊断 146/190 VGPR）。仅该 kernel 改
