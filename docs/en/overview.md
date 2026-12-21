@@ -29,6 +29,12 @@ libraries; `python -m pyqcu --json` reports whether each was found.
 * **Validation**: the 0.4.0 gates still pass on the 0.4.1 tree (quick 30/30,
   docs examples 54 ok / 6 skipped / 0 failed, release_check 16/16); Torch/KUPL
   parity gaps remain tracked for the next stage.
+* **Post-0.4.1 development snapshot (unreleased, main branch)**: KUPL adds
+  physical prolong/restrict, A coarse solve, `GroupSolveQcu`, and the
+  persistent `PreconditionerQcu` (51 KUPL declarations / 1 CUDA-only entry
+  left, `applyMultigridBuildTransitionStencilQcu`; CUDA-vs-KUPL numerical
+  cross-check PASS) and fixes KUPL MG iteration read-back.  The formal release
+  remains PyPI 0.4.1 (46/6).
 
 ## What's new in 0.4.0
 
@@ -65,11 +71,13 @@ libraries; `python -m pyqcu --json` reports whether each was found.
   to compile because `multigrid_quda_setup.h` uses DTK/AMDGPU inline asm
   (`v_fma_f32` with the `"v"` constraint), so `pip install` falls back to a
   KUPL-only wheel.  Torch and KUPL are not yet fully at parity with CUDA:
-  six CUDA-only ABI entries, Torch has no native fused multi-RHS kernels and
-  slow MG setup, and KUPL fused mrhs is single-rank same-precision only (the
-  L32 4-rank production test arms are recorded in the 2026-12-22 task book).
+  six CUDA-only ABI entries at 0.4.0 (one on the current tree), Torch has no
+  native fused multi-RHS kernels and slow MG setup, and KUPL fused mrhs is
+  single-rank same-precision only (the L32 4-rank production test arms are
+  recorded in the 2026-12-22 task book).
 * **Validation**: quick port 30/30 PASS, docs examples 54 ok / 6 skipped /
-  0 failed, KUPL/CUDA ABI gate 46 exports (6 known CUDA-only), L8/L16
+  0 failed, KUPL/CUDA ABI gate 46 exports (6 known CUDA-only; 51/1 on the
+  current tree), L8/L16
   three-backend parity, and L24 2-DCU / L32 4-DCU production measurements
   (default MG, best-MG, mixed-precision BiCGStab, tuned QUDA reference) with
   CPU solution comparison PASS.
@@ -123,8 +131,8 @@ libraries; `python -m pyqcu --json` reports whether each was found.
 * **KUPL ABI**: thin `applyCloverDiracQcu` wrapper (reuses
   `LatticeSet::clover_full_apply`, no new kernel); 2026-12-21 added fused batch
   `applyCloverBistabCgMultiRhsQcu`, `applyCloverMultigridPreconditionerInitQcu`/
-  `EndQcu`, and `applyCloverMultigridMultiRhsQcu`; now 46 CUDA-compatible
-  symbols, 6 CUDA-only.
+  `EndQcu`, and `applyCloverMultigridMultiRhsQcu`; 46 CUDA-compatible
+  symbols and 6 CUDA-only at that time (51/1 on the 2026-12-22 tree).
 
 ## What's new in 0.2.0
 

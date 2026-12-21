@@ -26,6 +26,11 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
 * **验证**：0.4.1 源码树保持通过 0.4.0 门禁（快速门 30/30、文档示例 54 ok /
   6 skipped / 0 failed、release_check 16/16）；Torch/KUPL 同步缺口仍按下一阶段
   任务跟踪。
+* **0.4.1 之后的开发增量（未发布，main 分支）**：KUPL 补齐 physical prolong/restrict、
+  粗层 A 求解、`GroupSolveQcu` 与持久 `PreconditionerQcu`（KUPL 51 声明 /
+  1 个 CUDA-only，剩余 `applyMultigridBuildTransitionStencilQcu`，与 CUDA 同输入
+  数值对照 PASS），并修复 KUPL MG 迭代数回读；正式发布版本仍以 PyPI 0.4.1
+  （46/6）为准。
 
 ## 0.4.0 更新要点
 
@@ -56,10 +61,11 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
 * **已知限制（0.4.0；NVIDIA 构建已在 0.4.1 修复）**：NVIDIA GPU 上 CUDA 后端仍无法编译，因
   `multigrid_quda_setup.h` 使用 DTK/AMDGPU inline asm（`v_fma_f32` 与 `"v"`
   约束），`pip install` 会回退为 KUPL-only wheel；Torch 与 KUPL 尚未与 CUDA
-  完全同步（6 个 CUDA-only ABI、Torch 无原生融合多右端内核且 MG setup 慢、
-  KUPL 融合 mrhs 仅单 rank 同精度；L32 4-rank 生产测试组见 2026-12-22 任务书）。
+  完全同步（0.4.0 当时为 6 个 CUDA-only ABI，当前树为 1 个；Torch 无原生融合
+  多右端内核且 MG setup 慢、KUPL 融合 mrhs 仅单 rank 同精度；L32 4-rank 生产
+  测试组见 2026-12-22 任务书）。
 * **验证**：快速门 30/30 PASS、文档示例 54 ok / 6 skipped / 0 failed、
-  KUPL/CUDA ABI 门 46 导出（6 个已知 CUDA-only）、L8/L16 三端一致性、L24
+  KUPL/CUDA ABI 门 46 导出（6 个已知 CUDA-only；当前树 51/1）、L8/L16 三端一致性、L24
   2-DCU 与 L32 4-DCU 生产实测（默认 MG / best-MG / 混合精度 BiCGStab / tuned
   QUDA 参考）及 CPU 解对照 PASS。
 
@@ -105,7 +111,8 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
 * **KUPL ABI**：新增 `applyCloverDiracQcu` 薄封装（复用
   `LatticeSet::clover_full_apply`，无新内核）；2026-12-21 补齐融合批量
   `applyCloverBistabCgMultiRhsQcu`、`applyCloverMultigridPreconditionerInitQcu`/
-  `EndQcu`、`applyCloverMultigridMultiRhsQcu`；当前 46 个 CUDA 兼容符号、6 个 CUDA-only。
+  `EndQcu`、`applyCloverMultigridMultiRhsQcu`；当时 46 个 CUDA 兼容符号、6 个 CUDA-only
+  （2026-12-22 当前树为 51/1）。
 
 ## 0.2.0 更新要点
 

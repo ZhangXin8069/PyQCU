@@ -286,17 +286,19 @@ AttributeError: .../build/libqcu.so: undefined symbol: applyStoutSmearQcu
 | 重编后（12-03） | **41** | 1 |
 
 **40 vs 41 是当时旧库与重编后的 KUPL 自身差异**（旧库缺少 `applyStoutSmearQcu`）。
-注意这一历史表述已不是跨端 ABI 关系：CUDA 侧后来也加入 stout，截至 2026-12-21
-当前 CUDA 52 个、KUPL 49 个（2026-12-21 新增融合批量 standalone/MG 与
-Preconditioner Init/End 四个入口；2026-12-22 新增 physical prolong/restrict 与
-ACoarseSolve 三个入口）；KUPL 是 CUDA 的子集（3 个 CUDA-only 入口见
+注意这一历史表述已不是跨端 ABI 关系：CUDA 侧后来也加入 stout，截至 2026-12-22
+当前 CUDA 52 个、KUPL 51 个（2026-12-21 新增融合批量 standalone/MG 与
+Preconditioner Init/End 四个入口；2026-12-22 新增 physical prolong/restrict、
+ACoarseSolve、GroupSolve 与 PreconditionerQcu 五个入口）；KUPL 是 CUDA 的子集
+（1 个 CUDA-only 入口 `applyMultigridBuildTransitionStencilQcu`，见
 `pyqcu/test/kupl_qcu.py::cuda_only_names`；2026-12-20 当时为 KUPL 42/10 个、
-12-21 为 46/6 个）。因此对 KUPL 而言**少于 49 就是过期库**，但不要再按“KUPL 比 CUDA 多一个符号”判断。
+12-21 为 46/6 个、12-22 为 51/1 个）。因此对 KUPL 而言**少于 51 就是过期库**，
+但不要再按“KUPL 比 CUDA 多一个符号”判断。
 
 判据（同步源码后先跑这个，再跑任何测试）：
 
 ```bash
-nm -D --defined-only "$PYQCU_KUPL_LIB" | grep -c ' T '        # 期望 42
+nm -D --defined-only "$PYQCU_KUPL_LIB" | grep -c ' T '        # 期望 51
 ```
 
 重编（用独立 build 目录，不动归档树）：
