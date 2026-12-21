@@ -24,6 +24,11 @@
 
 ### 0.0.2 当前最佳（L24 生产 4 rank，in-run，库 `76e17471`）
 
+> **2026-12-21 注**：本小节表格保留 2026-12-13 当时的 frontier 基线；
+> 后续优化（cuBLAS bypass、GPU demux 默认等）后最新生产实测见 §0.0.4 顶部与
+> `logs/v202612152206.txt` §68–§72：L24 setup median **5.508 s**、L32
+> **12.916 s**（三样本，库 `ba882939…`，QUDA 总量约 0.17× / 0.26×）。
+
 **frontier 扫描（作业 75593490，全部 PASS 真残差门）**：
 
 | 配置 | build wall (s) | null (s) | stencil (s) | 外层 it | solve (s) | 判定 |
