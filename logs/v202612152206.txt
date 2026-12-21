@@ -1436,3 +1436,24 @@
   （L24 ~32 s / L32 ~50 s）约 **0.17× / 0.26×**。
 - 证据：`data/tmp/mg-setup-stats-20261221/{l24_s1,l24_s2,l24_s3,l32_s1,l32_s2,l32_s3}.json`
   与 `slurm-76263242.log`。
+
+## 72. 相位剖析：GPU demux 默认路径（2026-12-21）
+
+- 作业 76263584（1 node c10r3n05，4 tasks×4 CPU/4 DCU，Elapsed 00:01:29，
+  `PYQCU_MG_STENCIL_PROF=1`，默认 GPU demux，warmup 0/repeat 1）：
+  - L24：PASS 106 it / 5.7663e-10 / solve 3.295 s / setup total 5.514 s；
+    `stencil_seconds` 1.356、`stencil_total` 1.442；相位 fill 0.058 /
+    dslash1 0.426 / dslash2 0.305 / contract 0.540（合计约 1.33），
+    GPU demux + 同步余量约 0.03 s；`stencil_total` 外层（lonv patch
+    H2D/zeros/资产切片）约 0.086 s。
+  - L32：PASS 142 it / 5.7958e-10 / solve 9.218 s / setup total 12.885 s；
+    `stencil_seconds` 3.782、`stencil_total` 3.992；相位 fill 0.122 /
+    dslash1 1.030 / dslash2 0.729 / contract 1.772（合计约 3.65），
+    GPU demux 约 0.13 s；外层约 0.21 s。
+- 结论：GPU demux 已将 host demux 从约 0.6 / 2.3 s 压到约 0.03 / 0.13 s；
+  剩余 critical path 为 null builder 3.61 / 7.77 s（C++ 内层 BiCGStab）、
+  lonv exchange 0.43 / 1.08 s 与 stencil kernel 相位 1.33 / 3.65 s；
+  未发现新的隐藏 Python/host 瓶颈，在不动 C++ 核心与重建库的前提下没有
+  进一步低风险收益。
+- 证据：`data/tmp/mg-prof-gpudm-20261221/{l24,l32}.json` 与
+  `slurm-76263584.log`。
