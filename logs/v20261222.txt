@@ -1259,3 +1259,44 @@ sbatch + README**：
   在 12 个 sbatch 同步修复。原始报告在 `data/tmp/refer-runs/*.json`，日志在
   `data/tmp/refer-runs/slurm/`；`refer/runs/README.md` 与 `refer/AGENTS.md`
   已同步索引。
+
+## 20. 正式发布记录：PyQCU 0.5.1（2026-12-22 08:26–08:35）
+
+任务链 push～tag并发布（0.5.0 之后的补丁版本；0.5.0 已发布不可变）。
+
+- **版本落点**：`pyproject.toml` / `pyqcu/__init__.py` / `docs/{en,zh}/conf.py`
+  升至 **0.5.1**；`docs/{en,zh}/install.md` 断言、`overview.md` 版本说明、
+  `supplement.md` 发布说明同步；`release_check --check-version-free` 报
+  `OK: pyqcu 0.5.1 is free on PyPI`。
+- **发布内容**：新增三端根门面 `pyqcu.gauss_gauge`（奇偶压缩原生布局 + 规范
+  full layout 恢复），奇偶布局辅助函数轴命名统一为 `x,y,z,t`；RTD 中英七节
+  功能实例全部改写为完整可复制脚本（开头预设 backend/device/dtype/lat/grid/
+  stout/solver，规范场由 `gauss_gauge` 生成（LIME/HDF5 导入分支除外）并统一
+  经 `stout_smear`）；`refer/runs/` 新增 12 组多 rank PyQCU 脚本及 sbatch
+  （L8=(8,16,16,16) gauss-gauge 实跑 12/12 PASS，保留 L24 lime-gauge 调用
+  注释，bistabcg 固定默认混合精度）。
+- **发布提交**：`e1a1b6cbb8d0d88d49be6199066be9bc990f68bd`
+  （`release: PyQCU 0.5.1 — root gauss_gauge, runnable RTD examples,
+  refer/runs 12 multi-rank scripts`）。
+- **sdist**：`dist/pyqcu-0.5.1.tar.gz`，**1,692,264 B**，sha256
+  `f636cb3dbc2480a307137f00133e5f7f307ede886c660ea04674ba0a7c2a43f6`；
+  sdist `pyqcu/testing` 0、无 `.so`、`pyqcu.test` 24 模块、`twine check`
+  PASSED。
+- **离线发布门 + quick 门**（作业 **76325944**，c06r2n07，1 node/1 task/
+  4 CPU/1 DCU，Elapsed **00:03:52**，ExitCode 0:0）：quick gate **30/30
+  PASS**（8x8x8x16 c64，195.66 s）；`release_check --offline` **16/16 PASS，
+  gate PASS**（version、sdist 成员/一致性/无 home 路径、无 testing/二进制、
+  双语围栏、docs examples **20 ok / 0 skipped / 0 failed**、Sphinx en/zh
+  exit=0）；日志 `data/tmp/slurm/release-gate-051-76325944.log`。
+- **PyPI**：`twine upload --non-interactive dist/pyqcu-0.5.1.tar.gz` rc=0
+  （仅 sdist）；PyPI JSON version=0.5.1、6 个 project_urls 齐全、描述含
+  `## Repositories`、产物 sha256 与本地逐字节一致；simple index 已出现
+  `pyqcu-0.5.1.tar.gz`。
+- **在线探针**（登录节点 `release_check --online`）：**23/23 PASS，gate PASS**
+  （PyPI JSON/links/repositories/latest/simple index、RTD en/latest 与
+  zh-cn/latest `version_present=True`，其余 16 项同离线门）。
+- **推送与镜像**：`e1a1b6c…` 已推 GitLab（`89a124ec..e1a1b6cb`，主机键提示非
+  阻塞）与 Gitee（`89a124ec..e1a1b6cb`）；GitHub mirror API `commits/main`
+  回读 `e1a1b6cbb8d0d88d49be6199066be9bc990f68bd`；RTD 中英 latest 均确认
+  0.5.1。标签 `stab84`（follow `stab83`，注于发布记录提交）；`squeue -u $USER`
+  为空。
