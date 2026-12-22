@@ -1,0 +1,344 @@
+lattice set whole time:0.026492435 sec
+lattice set whole time:0.033105705 sec
+lattice set whole time:0.046346478 sec
+lattice set whole time:0.046457043 sec
+gauss_gauge: init=3.1322s run=0.1193s
+lattice set whole time:0.058731091 sec
+lattice set whole time:0.061561821 sec
+lattice set whole time:0.060680386 sec
+lattice set whole time:0.060917179 sec
+stout_smear: init=0.0001s run=0.1091s
+lattice set whole time:0.037801701 sec
+lattice set whole time:0.039253536 sec
+lattice set whole time:0.039499138 sec
+lattice set whole time:0.042960720 sec
+lattice set whole time:0.033561863 sec
+lattice set whole time:0.030236431 sec
+lattice set whole time:0.029774027 sec
+lattice set whole time:0.033084106 sec
+##RANK:0##LOOP:23##Residual(norm2):(8.77546,2.20684e-19i)##Relative(norm2):6.67435e-05
+##RANK:##RANK:3##LOOP:##RANK:1##LOOP:23##Residual(norm2):(8.77546,2.20684e-19i)##Relative(norm2):6.67435e-05
+2##LOOP:23##Residual(norm2):(8.77546,2.20684e-19i)##Relative(norm2):6.67435e-05
+23##Residual(norm2):(8.77546,2.20684e-19i)##Relative(norm2):6.67435e-05
+##RANK:##RANK:1##LOOP:23##Residual(norm2):(3.80413,2.88481e-20i)##Relative(norm2):2.87828e-05
+##RANK:0##LOOP:23##Residual(norm2):(3.80413,2.88481e-20i)##Relative(norm2):2.87828e-05
+##RANK:2##LOOP:23##Residual(norm2):(3.80413,2.88481e-20i)##Relative(norm2):2.87828e-05
+3##LOOP:23##Residual(norm2):(3.80413,2.88481e-20i)##Relative(norm2):2.87828e-05
+##RANK:2##LOOP:21##Residual(norm2):(11.0653,2.52332e-19i##RANK:1##LOOP:21##Residual(norm2):(11.0653,2.52332e-19i)##Relative(norm2):8.45497e-05
+##RANK:3##LOOP:21##Residual(norm2):(11.0653,2.52332e-19i)##Relative(norm2):8.45497e-05
+##RANK:0##LOOP:21##Residual(norm2):(11.0653,2.52332e-19i)##Relative(norm2):8.45497e-05
+)##Relative(norm2):8.45497e-05
+##RANK:2##LOOP:24##Residual(norm2):(4.77348,2.34619e-19i)##Relative(norm2):3.6494e-05
+##RANK:1##LOOP:24##Residual(norm2):(4.77348,2.34619e-19i)##Relative(norm2):3.6494e-05
+##RANK:3##LOOP:24##Residual(norm2):(4.77348,2.34619e-19i)##Relative(norm2):3.6494e-05
+##RANK:0##LOOP:24##Residual(norm2):(4.77348,2.34619e-19i)##Relative(norm2):3.6494e-05
+##RANK:1##LOOP:24##Residual(norm2):(8.05496,1.21961e-19i)##Relative(norm2):##RANK:3##LOOP:24##Residual(norm2):(8.05496,1.21961e-19i)##Relative(norm2):6.18635e-05
+##RANK:2##LOOP:24##Residual(norm2):(8.05496,1.21961e-19i)##Relative(norm2):6.18635e-05
+##RANK:6.18635e-05
+0##LOOP:24##Residual(norm2):(8.05496,1.21961e-19i)##Relative(norm2):6.18635e-05
+##RANK:0##LOOP:22##Residual(norm2):(7.00298,1.66057e-19i)##Relative(norm2):5.35307e-05
+##RANK:2##LOOP:22##Residual(norm2):(7.00298,1.66057e-19i)##Relative(norm2):5.35307e-05
+##RANK:3##LOOP:22##Residual(norm2):(7.00298,1.66057e-19i)##Relative(norm2):5.35307e-05
+##RANK:1##LOOP:22##Residual(norm2):(7.00298,1.66057e-19i)##Relative(norm2):5.35307e-05
+##RANK:##RANK:1##LOOP:23##Residual(norm2):(12.1232,-1.19067e-18i)##Relative(norm2):9.29021e-05
+##RANK:3##LOOP:23##Residual(norm2):(12.1232,-1.19067e-18i)##Relative(norm2):9.29021e-05
+##RANK:2##LOOP:23##Residual(norm2):(12.1232,-1.19067e-18i)##Relative(norm2):9.29021e-05
+0##LOOP:23##Residual(norm2):(12.1232,-1.19067e-18i)##Relative(norm2):9.29021e-05
+##RANK:##RANK:2##LOOP:21##Residual(norm2):(12.8109,-7.27789e-19i)##Relative(norm2):9.776e-05
+##RANK:3##LOOP:21##Residual(norm2):(12.8109,-7.27789e-19i)##Relative(norm2):9.776e-05
+##RANK:1##LOOP:21##Residual(norm2):(12.8109,-7.27789e-19i)##Relative(norm2):9.776e-05
+0##LOOP:21##Residual(norm2):(12.8109,-7.27789e-19i)##Relative(norm2):9.776e-05
+##RANK:2##LOOP:21##Residual(norm2):(##RANK:3##LOOP:21##Residual(norm2):(10.8167,-8.90932e-21i)##Relative(norm2):8.24856e-05
+##RANK:1##LOOP:21##Residual(norm2):(10.8167,-8.90932e-21i)##Relative(norm2):8.24856e-05
+10.8167,-8.90932e-21i)##Relative(norm2):8.24856e-05
+##RANK:0##LOOP:21##Residual(norm2):(10.8167,-8.90932e-21i)##Relative(norm2):8.24856e-05
+##RANK:1##LOOP:24##Residual(norm2):(##RANK:##RANK:2##LOOP:24##Residual(norm2):(4.50896,##RANK:3##LOOP:24##Residual(norm2):(4.50896,-1.63243e-20i)##Relative(norm2):3.41724e-05
+4.50896,-1.63243e-20i)##Relative(norm2):3.41724e-05
+-1.63243e-20i)##Relative(norm2):3.41724e-05
+0##LOOP:24##Residual(norm2):(4.50896,-1.63243e-20i)##Relative(norm2):3.41724e-05
+##RANK:0##RANK:1##LOOP:24##Residual(norm2):(5.71044,-3.68149e-19i)##Relative(norm2):4.35052e-05
+##RANK:3##LOOP:24##Residual(norm2):(5.71044,-3.68149e-19i)##Relative(norm2):4.35052e-05
+##RANK:2##LOOP:24##Residual(norm2):(5.71044,-3.68149e-19i)##Relative(norm2):4.35052e-05
+##LOOP:24##Residual(norm2):(5.71044,-3.68149e-19i)##Relative(norm2):4.35052e-05
+##RANK:2##RANK:3##LOOP:23##Residual(norm2):(4.60894,4.78942e-19i)##Relative(norm2):3.49362e-05
+##RANK:0##LOOP:23##Residual(norm2):(4.60894,4.78942e-19i)##Relative(norm2):3.49362e-05
+##RANK:1##LOOP:23##Residual(norm2):(4.60894,4.78942e-19i)##Relative(norm2):3.49362e-05
+##LOOP:23##Residual(norm2):(4.60894,4.78942e-19i)##Relative(norm2):3.49362e-05
+##RANK:##RANK:3##LOOP:29##Residual(norm2):(0.0447929,4.40904e-21i##RANK:##RANK:1##LOOP:29##Residual(norm2):(0.0447929,4.40904e-21i)##Relative(norm2):4.37431e-05
+)##Relative(norm2):4.37431e-05
+2##LOOP:29##Residual(norm2):(0.0447929,4.40904e-21i0##LOOP:29##Residual(norm2):()0.0447929,4.40904e-21i)##Relative(norm2):4.37431e-05
+##Relative(norm2):4.37431e-05
+##RANK:2##RANK:3##LOOP:29##Residual(norm2):(0.0919555,1.87594e-21i)##Relative(norm2):8.98003e-05
+##RANK:1##LOOP:29##Residual(norm2):(0.0919555,1.87594e-21i)##Relative(norm2):8.98003e-05
+##RANK:0##LOOP:29##Residual(norm2):(0.0919555,1.87594e-21i)##Relative(norm2):8.98003e-05
+##LOOP:29##Residual(norm2):(0.0919555,1.87594e-21i)##Relative(norm2):8.98003e-05
+##RANK:##RANK:3##LOOP:29##Residual(norm2):(0.0910039,1.00115e-20i)##Relative(norm2):##RANK:1##LOOP:29##Residual(norm2):(0.0910039,1.00115e-20i)##Relative(norm2):##RANK:0##LOOP:29##Residual(norm2):(0.0910039,1.00115e-20i)##Relative(norm2):8.8871e-05
+8.8871e-05
+8.8871e-05
+2##LOOP:29##Residual(norm2):(0.0910039,1.00115e-20i)##Relative(norm2):8.8871e-05
+##RANK:##RANK:##RANK:1##LOOP:29##Residual(norm2):(0.0945587,1.56836e-21i)##Relative(norm2):9.23425e-05
+##RANK:0##LOOP:29##Residual(norm2):(0.0945587,1.56836e-21i)##Relative(norm2):9.23425e-05
+2##LOOP:29##Residual(norm2):(0.09455873##LOOP:29##Residual(norm2):(0.0945587,1.56836e-21i)##Relative(norm2):9.23425e-05,
+1.56836e-21i)##Relative(norm2):9.23425e-05
+##RANK:##RANK:1##LOOP:30##Residual(norm2):(0.0394327,1.28187e-21i##RANK:3##LOOP:30##Residual(norm2):(0.0394327,1.28187e-21i)##Relative(norm2):3.85085e-05
+##RANK:0##LOOP:30##Residual(norm2):(0.0394327,1.28187e-21i)##Relative(norm2):3.85085e-05
+)##Relative(norm2):3.85085e-05
+2##LOOP:30##Residual(norm2):(0.0394327,1.28187e-21i)##Relative(norm2):3.85085e-05
+##RANK:0##RANK:3##LOOP:29##Residual(norm2):(0.0759731,5.00556e-21i)##Relative(norm2):7.41925e-05
+##RANK:2##LOOP:29##Residual(norm2):(0.0759731,5.00556e-21i)##Relative(norm2):##RANK:1##LOOP:29##Residual(norm2):(0.0759731,5.00556e-21i)##Relative(norm2):7.41925e-05
+7.41925e-05
+##LOOP:29##Residual(norm2):(0.0759731,5.00556e-21i)##Relative(norm2):7.41925e-05
+##RANK:1##LOOP:29##Residual(norm2):(0.0653797,2.42731e-21##RANK:3##LOOP:29##Residual(norm2):(0.0653797,2.42731e-21i)##Relative(norm2):6.38473e-05##RANK:##RANK:2##LOOP:29##Residual(norm2):(0.0653797,2.42731e-21i)##Relative(norm2):6.38473e-05
+i)##Relative(norm2):6.38473e-05
+
+0##LOOP:29##Residual(norm2):(0.0653797,2.42731e-21i)##Relative(norm2):6.38473e-05
+##RANK:##RANK:0##LOOP:29##Residual(norm2):(0.0654213,9.15902e-22i)##RANK:3##LOOP:29##Residual(norm2):(0.0654213,9.15902e-22i)##Relative(norm2):6.3888e-05
+##RANK:1##LOOP:29##Residual(norm2):(0.0654213,9.15902e-22i)##Relative(norm2):6.3888e-05
+2##LOOP:29##Relative(norm2):##Residual(norm2):6.3888e-05
+(0.0654213,9.15902e-22i)##Relative(norm2):6.3888e-05
+##RANK:2##RANK:1##LOOP:30##Residual(norm2):(0.076397,3.26598e-21i)##Relative(norm2):7.46065e-05
+##RANK:0##LOOP:30##Residual(norm2):(0.076397,##RANK:3##LOOP:30##Residual(norm2):(0.076397,3.26598e-21i)##Relative(norm2):7.46065e-05
+##LOOP:30##Residual(norm2):3.26598e-21i)##Relative(norm2):7.46065e-05
+(0.076397,3.26598e-21i)##Relative(norm2):7.46065e-05
+##RANK:3##LOOP:29##Residual(norm2):(0.0529444,-2.6931e-22i)##Relative(norm2):##RANK:2##RANK:0##LOOP:29##Residual(norm2):(0.0529444,-2.6931e-22i)##Relative(norm2):5.17036e-05
+##RANK:1##LOOP:29##Residual(norm2):(0.0529444,-2.6931e-22i)##Relative(norm2):5.17036e-05
+5.17036e-05
+##LOOP:29##Residual(norm2):(0.0529444,-2.6931e-22i)##Relative(norm2):5.17036e-05
+##RANK:2##RANK:1##LOOP:29##Residual(norm2):(0.0209275,1.0015e-21i)##Relative(norm2):2.0437e-05
+##RANK:0##LOOP:29##Residual(norm2):(0.0209275,1.0015e-21i)##Relative(norm2):2.0437e-05
+##RANK:3##LOOP:29##Residual(norm2):(0.0209275,1.0015e-21i)##Relative(norm2):2.0437e-05
+##LOOP:29##Residual(norm2):(0.0209275,1.0015e-21i)##Relative(norm2):2.0437e-05
+##RANK:3##LOOP:29##Residual(norm2):(0.0577739,2.76095e-21i)##Relative(norm2):##RANK:2##RANK:1##LOOP:29##Residual(norm2):(0.0577739,2.76095e-21i)##Relative(norm2):5.64198e-05
+##RANK:0##LOOP:29##Residual(norm2):(0.0577739,2.76095e-21i)##Relative(norm2):5.64198e-05
+5.64198e-05
+##LOOP:29##Residual(norm2):(0.0577739,2.76095e-21i)##Relative(norm2):5.64198e-05
+##RANK:##RANK:2##LOOP:29##Residual(norm2):(0.0488721,##RANK:0##LOOP:29##Residual(norm2):(0.0488721,8.65164e-21i##RANK:1##LOOP:29##Residual(norm2):(0.0488721,8.65164e-21i)##Relative(norm2):4.77267e-05
+8.65164e-21i)##Relative(norm2):4.77267e-05
+)##Relative(norm2):4.77267e-05
+3##LOOP:29##Residual(norm2):(0.0488721,8.65164e-21i)##Relative(norm2):4.77267e-05
+##RANK:3##LOOP:##RANK:2##LOOP:31##Residual(norm2):(0.0991299,-5.45173e-22i)##Relative(norm2):9.68066e-05
+##RANK:1##LOOP:31##Residual(norm2):(0.0991299,-5.45173e-22i)##Relative(norm2):9.68066e-05
+##RANK:0##LOOP:31##Residual(norm2):(0.0991299,-5.45173e-22i)##Relative(norm2):9.68066e-05
+31##Residual(norm2):(0.0991299,-5.45173e-22i)##Relative(norm2):9.68066e-05
+##RANK:##RANK:0##LOOP:35##Residual(norm2):(0.0271119,-1.14021e-21i)##Relative(norm2):2.64764e-05
+##RANK:1##LOOP:35##Residual(norm2):(0.0271119,-1.14021e-21i)##Relative(norm2):2.64764e-05
+##RANK:2##LOOP:35##Residual(norm2):(0.0271119,-1.14021e-21i)##Relative(norm2):2.64764e-05
+3##LOOP:35##Residual(norm2):(0.0271119,-1.14021e-21i)##Relative(norm2):2.64764e-05
+##RANK:##RANK:0##LOOP:32##Residual(norm2):(0.0957848,##RANK:1##LOOP:32##Residual(norm2):(0.0957848,-3.94065e-21i)##Relative(norm2):9.35398e-05##RANK:2##LOOP:32##Residual(norm2):(0.0957848,-3.94065e-21i)##Relative(norm2):9.35398e-05
+-3.94065e-21i)##Relative(norm2):9.35398e-05
+
+3##LOOP:32##Residual(norm2):(0.0957848,-3.94065e-21i)##Relative(norm2):9.35398e-05
+##RANK:2##LOOP:33##Residual(norm2):(0.100584,-2.10653e-21i)##Relative(norm2):9.82262e-05##RANK:0##LOOP:33##Residual(norm2):(0.100584,-2.10653e-21i)##Relative(norm2):9.82262e-05
+##RANK:##RANK:1##LOOP:33##Residual(norm2):(0.100584,-2.10653e-21i)##Relative(norm2):9.82262e-05
+
+3##LOOP:33##Residual(norm2):(0.100584,-2.10653e-21i)##Relative(norm2):9.82262e-05
+##RANK:##RANK:0##LOOP:32##Residual(norm2):(##RANK:2##LOOP:32##Residual(norm2):(0.0987675,-5.12461e-21i)##Relative(norm2):9.64527e-05
+##RANK:1##LOOP:32##Residual(norm2):(0.0987675,-5.12461e-21i)##Relative(norm2):9.64527e-05
+0.0987675,-5.12461e-21i)##Relative(norm2):9.64527e-05
+3##LOOP:32##Residual(norm2):(0.0987675,-5.12461e-21i)##Relative(norm2):9.64527e-05
+##RANK:##RANK:2##LOOP:29##Residual(norm2):(0.0637328,8.43206e-22##RANK:0##LOOP:29##Residual(norm2):(0.0637328,8.43206e-22i)##Relative(norm2):6.22391e-05
+##RANK:1##LOOP:29##Residual(norm2):(0.0637328,8.43206e-22i)##Relative(norm2):6.22391e-05
+i)##Relative(norm2):6.22391e-05
+3##LOOP:29##Residual(norm2):(0.0637328,8.43206e-22i)##Relative(norm2):6.22391e-05
+##RANK:##RANK:2##LOOP:39##Residual(norm2):(0.0320783,##RANK:0##LOOP:39##Residual(norm2):(0.0320783,-4.80751e-23i)##Relative(norm2):3.13265e-05
+##RANK:1##LOOP:39##Residual(norm2):(0.0320783,-4.80751e-23i)##Relative(norm2):3.13265e-05
+-4.80751e-23i)##Relative(norm2):3.13265e-05
+3##LOOP:39##Residual(norm2):(0.0320783,-4.80751e-23i)##Relative(norm2):3.13265e-05
+##RANK:##RANK:2##LOOP:38##Residual(norm2):(0.0398461##RANK:0##LOOP:38##Residual(norm2):(0.0398461,-1.30947e-21i)##Relative(norm2):3.89122e-05
+##RANK:1##LOOP:38##Residual(norm2):(0.0398461,-1.30947e-21i)##Relative(norm2):3.89122e-05
+,-1.30947e-21i)##Relative(norm2):3.89122e-05
+3##LOOP:38##Residual(norm2):(0.0398461,-1.30947e-21i)##Relative(norm2):3.89122e-05
+##RANK:##RANK:1##LOOP:29##Residual(norm2):(0.0840175,##RANK:2##LOOP:29##Residual(norm2):(0.0840175,-6.33949e-22i)##Relative(norm2):8.20484e-05
+##RANK:0##LOOP:29##Residual(norm2):(0.0840175,-6.33949e-22i)##Relative(norm2):8.20484e-05
+-6.33949e-22i)##Relative(norm2):8.20484e-05
+3##LOOP:29##Residual(norm2):(0.0840175,-6.33949e-22i)##Relative(norm2):8.20484e-05
+##RANK:##RANK:1##LOOP:31##Residual(norm2):(0.0878372##RANK:0##LOOP:31##Residual(norm2):(0.0878372,1.30492e-20i)##Relative(norm2):8.57786e-05
+##RANK:2##LOOP:31##Residual(norm2):(0.0878372,1.30492e-20i)##Relative(norm2):8.57786e-05
+,1.30492e-20i)##Relative(norm2):8.57786e-05
+3##LOOP:31##Residual(norm2):(0.0878372,1.30492e-20i)##Relative(norm2):8.57786e-05
+##RANK:##RANK:2##LOOP:30##Residual(norm2):(##RANK:1##LOOP:30##Residual(norm2):(0.0734126,2.66706e-21i)##Relative(norm2):##RANK:0##LOOP:30##Residual(norm2):(0.0734126,2.66706e-21i)##Relative(norm2):7.1692e-05
+0.0734126,2.66706e-21i)##Relative(norm2):7.1692e-05
+7.1692e-05
+3##LOOP:30##Residual(norm2):(0.0734126,2.66706e-21i)##Relative(norm2):7.1692e-05
+lattice set whole time:2.975921631 sec
+lattice set whole time:2.976342529 sec
+lattice set whole time:2.976912842 sec
+lattice set whole time:2.977656982 sec
+lattice set whole time:2.591072266 sec
+lattice set whole time:2.630408936 sec
+lattice set whole time:2.707200684 sec
+lattice set whole time:2.839834229 sec
+lattice set whole time:0.157012726 sec
+lattice set whole time:0.025838194 sec
+lattice set whole time:0.271410461 sec
+lattice set whole time:0.246195786 sec
+lattice set whole time:0.024144123 sec
+lattice set whole time:0.036352417 sec
+lattice set whole time:0.036409546 sec
+lattice set whole time:0.038630661 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 12]
+ self.lat_size_list:[[8, 8, 8, 8], [4, 4, 4, 4]]
+ num_restart:5
+ tol:5.000000e-09
+ max_iter:500
+ Lt_full:16
+ mg_grid_size:[2,2,2,2]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=16, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[4,4,4,4], next=[2,2,2,2], volume=256. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.914939 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.069724 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 1.422695e-09 full relative: 1.422695e-09
+PROF_SECTIONS: fine_iter=906.4ms vcycle=876.5ms n_vcycles=13 coarse_solve=365.5ms coarse_vec=365.0ms coarse_dslash=254.6ms coarse_halo=251.8ms halo_pack=112.1ms halo_wait=23.1ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 12
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.903050 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.074645 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 1.750111e-09 full relative: 1.750111e-09
+PROF_SECTIONS: fine_iter=895.7ms vcycle=862.5ms n_vcycles=12 coarse_solve=342.2ms coarse_vec=341.8ms coarse_dslash=208.4ms coarse_halo=206.3ms halo_pack=85.4ms halo_wait=46.3ms coarse_iters=96 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=444 mpi_pair_reductions=348 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=387 mpi_unmodified_pair_reductions=58 mpi_candidate_logical_reductions=386 mpi_candidate_pair_reductions=290 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=192 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=96 mpi_explicit_reduction_barriers=140
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.910193 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.069463 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 1.584032e-09 full relative: 1.584032e-09
+PROF_SECTIONS: fine_iter=903.0ms vcycle=867.1ms n_vcycles=13 coarse_solve=374.3ms coarse_vec=373.9ms coarse_dslash=218.5ms coarse_halo=216.6ms halo_pack=77.9ms halo_wait=70.0ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.943031 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.071966 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 1.556143e-09 full relative: 1.556143e-09
+PROF_SECTIONS: fine_iter=935.6ms vcycle=900.6ms n_vcycles=13 coarse_solve=385.4ms coarse_vec=385.0ms coarse_dslash=243.6ms coarse_halo=240.9ms halo_pack=94.1ms halo_wait=61.7ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.916735 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.069970 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 6.997695e-10 full relative: 6.997695e-10
+PROF_SECTIONS: fine_iter=909.6ms vcycle=873.9ms n_vcycles=13 coarse_solve=375.2ms coarse_vec=374.8ms coarse_dslash=218.9ms coarse_halo=216.7ms halo_pack=79.7ms halo_wait=66.9ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.931492 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.071107 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 8.233075e-10 full relative: 8.233075e-10
+PROF_SECTIONS: fine_iter=924.4ms vcycle=887.5ms n_vcycles=13 coarse_solve=378.3ms coarse_vec=377.9ms coarse_dslash=217.1ms coarse_halo=214.9ms halo_pack=79.1ms halo_wait=65.6ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 12
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.785824 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.064795 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 1.929045e-09 full relative: 1.929045e-09
+PROF_SECTIONS: fine_iter=777.5ms vcycle=753.0ms n_vcycles=12 coarse_solve=331.7ms coarse_vec=331.2ms coarse_dslash=209.9ms coarse_halo=207.8ms halo_pack=82.8ms halo_wait=41.8ms coarse_iters=96 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=444 mpi_pair_reductions=348 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=387 mpi_unmodified_pair_reductions=58 mpi_candidate_logical_reductions=386 mpi_candidate_pair_reductions=290 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=192 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=96 mpi_explicit_reduction_barriers=140
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.918438 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.070111 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 1.916817e-09 full relative: 1.916817e-09
+PROF_SECTIONS: fine_iter=911.4ms vcycle=875.9ms n_vcycles=13 coarse_solve=378.5ms coarse_vec=378.1ms coarse_dslash=241.3ms coarse_halo=238.8ms halo_pack=90.2ms halo_wait=57.5ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.850044 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.064803 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 7.325659e-10 full relative: 7.325659e-10
+PROF_SECTIONS: fine_iter=842.4ms vcycle=810.9ms n_vcycles=13 coarse_solve=365.8ms coarse_vec=365.3ms coarse_dslash=222.4ms coarse_halo=220.2ms halo_pack=85.8ms halo_wait=58.4ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.911739 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.069564 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 6.151204e-10 full relative: 6.151204e-10
+PROF_SECTIONS: fine_iter=904.3ms vcycle=868.8ms n_vcycles=13 coarse_solve=377.7ms coarse_vec=377.3ms coarse_dslash=220.7ms coarse_halo=218.7ms halo_pack=78.1ms halo_wait=71.7ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.923808 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.070454 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 1.034757e-09 full relative: 1.034757e-09
+PROF_SECTIONS: fine_iter=915.9ms vcycle=879.5ms n_vcycles=13 coarse_solve=382.1ms coarse_vec=381.6ms coarse_dslash=222.7ms coarse_halo=220.7ms halo_pack=78.0ms halo_wait=73.9ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 13
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 0.930862 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.071063 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 8.472806e-10 full relative: 8.472806e-10
+PROF_SECTIONS: fine_iter=923.8ms vcycle=886.7ms n_vcycles=13 coarse_solve=384.6ms coarse_vec=383.4ms coarse_dslash=222.6ms coarse_halo=220.7ms halo_pack=77.9ms halo_wait=73.9ms coarse_iters=104 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=479 mpi_pair_reductions=375 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=417 mpi_unmodified_pair_reductions=61 mpi_candidate_logical_reductions=418 mpi_candidate_pair_reductions=314 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=208 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=0 mpi_fused_dot_pair_reductions=104 mpi_explicit_reduction_barriers=148
+lattice set whole time:10.921375000 sec
+mrhs: init=8.1531s run=10.9220s
+lattice set whole time:10.925033203 sec
+lattice set whole time:10.927509766 sec
+lattice set whole time:10.927310547 sec
+lattice set whole time:0.028224604 sec
+lattice set whole time:0.029805387 sec
+lattice set whole time:0.030599632 sec
+lattice set whole time:0.032018028 sec
+lattice set whole time:0.029570524 sec
+lattice set whole time:0.028412432 sec
+lattice set whole time:0.029429235 sec
+lattice set whole time:0.029538357 sec
+matvec: init=0.0643s run=0.0437s
+lattice set whole time:0.052353840 sec
+lattice set whole time:0.053273666 sec
+lattice set whole time:0.051541523 sec
+lattice set whole time:0.051470001 sec
+propagator save: 0.0891s
+PASS cuda point multigrid sources=12 max_residual=1.929e-09

@@ -194,6 +194,54 @@ def test_cuda_status_requires_companion_library(tmp_path, monkeypatch):
     assert found["available"] is True
     assert found["library"] == str(library)
 
+    # An ambient PYQCU_CUDA_LIB must not make the bridge report a foreign
+    # library: the extension loads its companion through $ORIGIN DT_RPATH.
+    other = tmp_path / "other" / "libqcu.so"
+    other.parent.mkdir()
+    other.write_text("", encoding="utf-8")
+    monkeypatch.setenv("PYQCU_CUDA_LIB", str(other))
+    found = cli._cuda_status()
+    assert found["available"] is True
+    assert found["library"] == str(library)
+
+
+def test_installed_kupl_prefers_bundled_library(tmp_path, monkeypatch):
+    from pyqcu.kupl import _paths
+
+    package_dir = tmp_path / "site" / "pyqcu" / "kupl"
+    package_dir.mkdir(parents=True)
+    bundled = package_dir / "libqcu.so"
+    bundled.write_text("", encoding="utf-8")
+    override = tmp_path / "other" / "libqcu.so"
+    override.parent.mkdir()
+    override.write_text("", encoding="utf-8")
+    monkeypatch.setattr(_paths, "_PACKAGE_DIR", package_dir)
+    monkeypatch.setattr(_paths, "_REPO", tmp_path / "site")
+    monkeypatch.setenv("PYQCU_KUPL_LIB", str(override))
+    monkeypatch.setattr(_paths, "_is_source_checkout", lambda: False)
+    assert _paths._library_candidates()[0] == bundled
+    assert _paths.library_path() == bundled
+    # Source checkouts keep the explicit development override first.
+    monkeypatch.setattr(_paths, "_is_source_checkout", lambda: True)
+    assert _paths.library_path() == override
+
+
+def test_selftest_rejects_foreign_loaded_library(tmp_path, monkeypatch):
+    expected = tmp_path / "site" / "pyqcu" / "kupl" / "libqcu.so"
+    expected.parent.mkdir(parents=True)
+    expected.write_text("", encoding="utf-8")
+    other = tmp_path / "other" / "libqcu.so"
+    other.parent.mkdir()
+    other.write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        _selftest, "_loaded_libqcu_paths",
+        lambda: {os.path.realpath(str(other))})
+    with pytest.raises(RuntimeError, match="loaded wrong libqcu.so"):
+        _selftest._verify_loaded_library("kupl", str(expected))
+    monkeypatch.setattr(_selftest, "_loaded_libqcu_paths", lambda: set())
+    assert _selftest._verify_loaded_library(
+        "kupl", str(expected)) == os.path.realpath(str(expected))
+
 
 @pytest.mark.parametrize(
     "values", [("4", "4", "4"), ("4", "4", "4", "4", "4"), ()])

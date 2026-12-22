@@ -1300,3 +1300,142 @@ sbatch + README**：
   回读 `e1a1b6cbb8d0d88d49be6199066be9bc990f68bd`；RTD 中英 latest 均确认
   0.5.1。标签 `stab84`（follow `stab83`，注于发布记录提交）；`squeue -u $USER`
   为空。
+
+## 21. 2026-12-22 refer/runs 示例简化与重跑（0.5.1 发布后）
+
+按用户反馈重写 `refer/runs/` 的 12 个 `.py` 与 12 个 `.sbatch`：
+
+- **脚本简化**：去掉全部 CLI/argparse 与 JSON 报告逻辑，参数集中在顶部预设块
+  （与 RTD 示例一致，无命令行输入）；示例代码从 ~480 行缩到 ~240 行；
+  `lat_size=(8,16,16,16)`、`grid_size=(1,2,2,1)`、4 ranks；所有根门面调用经
+  `run_stage()` 打印 `init`/`run` 耗时（gauss_gauge、stout_smear、laplace_eigen、
+  mrhs、matvec）。
+- **gauge 导入注释**：只保留两行注释形式的 LIME / HDF5 gauge 导入代码；
+  默认仍用 `pyqcu.gauss_gauge`，所有规范场统一经 `pyqcu.stout_smear`。
+- **12 个源**：所有示例构造 4×3=12 个 S*C 源（point `[0,0,0,0]` 单位源、wall
+  `t=0` 单位源、laplace-eigen 的 `t0=0` 空间切片本征向量），`mrhs_batch=12`；
+  12 个解全部用 `pyqcu.matvec` 重算独立残差并断言 `<= acceptance_atol`；
+  `bistabcg` 保持默认混合精度硬约定（`mixed_precision=True` + env 断言）。
+- **sbatch 简化**：去掉 srun/REPO 搜索/PY_ARGS/绝对路径；仅加载 `$HOME/env.sh`
+  与 `../../env.sh` 后 `mpirun -np 4 "$PY" -u <script>.py`；脚本与 sbatch 同目录
+  （从 `refer/runs` 或仓库根提交均可），日志默认落提交目录。
+- **实际运行重测（全部 PASS，1 node / 4 tasks / 2 CPU per task；cuda dcu:4、
+  kupl dcu:1，`squeue -u $USER` 为空）**：
+
+| backend | source | solver | job | Elapsed | max residual |
+|---|---|---|---|---:|---:|
+| cuda | point | multigrid | 76328129 | 00:00:32 | 1.929e-09 |
+| cuda | point | bistabcg (mixed) | 76328398 | 00:00:14 | 4.801e-09 |
+| cuda | wall | multigrid | 76328440 | 00:00:27 | 5.452e-09 |
+| cuda | wall | bistabcg (mixed) | 76328505 | 00:00:16 | 6.114e-09 |
+| cuda | laplace-eigen | multigrid | 76328541 | 00:00:35 | 5.963e-09 |
+| cuda | laplace-eigen | bistabcg (mixed) | 76328614 | 00:00:20 | 5.760e-09 |
+| kupl | point | multigrid | 76328155 | 00:02:44 | 3.301e-09 |
+| kupl | point | bistabcg (mixed) | 76328689 | 00:00:43 | 4.992e-10 |
+| kupl | wall | multigrid | 76328755 | 00:02:41 | 4.539e-09 |
+| kupl | wall | bistabcg (mixed) | 76328714 | 00:00:42 | 5.914e-10 |
+| kupl | laplace-eigen | multigrid | 76329088 | 00:02:57 | 4.534e-09 |
+| kupl | laplace-eigen | bistabcg (mixed) | 76328735 | 00:00:47 | 6.152e-10 |
+
+- 日志：`data/tmp/refer-runs/slurm/<stem>-<jobid>.log`；`refer/runs/README.md`
+  与 `refer/AGENTS.md` 同步。0.5.1 已发布（sdist 不包含 `refer/`），本批为发布后
+  仓库工作区修改，未提交/未重打标签。
+
+
+## 22. 2026-12-22 refer/runs 传播子约定补全与输出归档（0.5.1 发布后修订）
+
+按用户指示把 `refer/runs` 示例对齐参考约定，并重跑全部 12 组：
+
+- **point / wall = refer/huzc 约定**：各构造 `S*C=12` 个源（每个
+  `(spin,color)` 一个场；point `[0,0,0,0]` 单位源、wall `t=0` 单位源，
+  `mrhs_batch=12`），求解后调用根辅助函数
+  `pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt`
+  拼接，再由
+  `pyqcu.save_local_propagator_in_12SCxyzt_to_npy_whole_propagator_in_12SCXYZT`
+  转化并保存全局 `[12,4,3,X,Y,Z,T]`（`[12,4,3,8,16,16,16]` c128，73 MB）。
+- **laplace-eigen = refer/sush 约定**：对每个时间片在 10×0.12 stout 本征规范场
+  上调用 `pyqcu.laplace_eigen`（`eigen_count=1`, ncv=300, tol=1e-6）构造
+  sink/source 本征基；源为 `S*E*T = 4*1*16 = 64` 个（每个源时间 t、源本征 e
+  的 4 个 spin-diagonal 场，`mrhs_batch=4`）；求解后每个源时间 t 调用
+  `pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt`
+  与
+  `pyqcu.save_local_perambulator_in_tSSEE_to_npy_whole_perambulator_in_TSSEE`
+  保存全局 `[T,4,4,E_sink,E_source]`（`[16,4,4,1,1]`），每组 16 个文件。
+- **验证与计时**：所有源对应的解均用 `pyqcu.matvec` 重算独立残差并断言
+  `<=1e-8`、逐源 `converged`（MG 另 `preconditioner_gate_events==0`）；
+  所有根门面调用经 `run_stage()` 打印 `init`/`run` 耗时；传播子辅助调用打印
+  `propagator save: ...s`。LIME/HDF5 导入只保留两行注释代码；sbatch 只用
+  `mpirun -np 4`（无 `srun`）；脚本与 sbatch 同目录。
+- **输出归档**：脚本默认输出目录改为 `refer/runs/outputs`，sbatch 日志到
+  `refer/runs/logs`；本次 12 份日志与 72 个 `.npy` 全部保存在
+  `refer/runs/logs/`、`refer/runs/outputs/`（577 MB）。注意 `.npy`/`.log` 被
+  根 `.gitignore` 默认忽略，且 8 个 12SC 文件单个 73 MB 超过仓库 10 MB 大文件
+  闸门，当前作为本环境参考文件保存、未 git 跟踪；如需入库需大文件例外或改存
+  摘要/压缩。
+- **实跑结果（全部 PASS，1 node/4 tasks/2 CPU；cuda dcu:4、kupl dcu:1，
+  `squeue` 为空）**：
+
+| backend | source | solver | sources | job | Elapsed | max residual |
+|---|---|---|---:|---|---|---:|
+| cuda | point | multigrid | 12 | 76330359 | 00:01:27 | 1.929e-09 |
+| cuda | point | bistabcg (mixed) | 12 | 76331441 | 00:00:13 | 4.801e-09 |
+| cuda | wall | multigrid | 12 | 76330488 | 00:00:30 | 5.452e-09 |
+| cuda | wall | bistabcg (mixed) | 12 | 76330499 | 00:00:13 | 6.114e-09 |
+| cuda | laplace-eigen | multigrid | 64 | 76330426 | 00:01:30 | 5.642e-09 |
+| cuda | laplace-eigen | bistabcg (mixed) | 64 | 76330510 | 00:00:36 | 6.189e-09 |
+| kupl | point | multigrid | 12 | 76330775 | 00:02:40 | 3.301e-09 |
+| kupl | point | bistabcg (mixed) | 12 | 76330537 | 00:00:44 | 4.992e-10 |
+| kupl | wall | multigrid | 12 | 76330911 | 00:02:49 | 4.539e-09 |
+| kupl | wall | bistabcg (mixed) | 12 | 76330565 | 00:00:41 | 5.914e-10 |
+| kupl | laplace-eigen | multigrid | 64 | 76330990 | 00:08:13 | 4.907e-09 |
+| kupl | laplace-eigen | bistabcg (mixed) | 64 | 76330601 | 00:03:18 | 6.194e-10 |
+
+- 保存输出经形状校验：8 个 12SC 为 `(12,4,3,8,16,16,16)` complex128；64 个
+  tSSEE 为 `(16,4,4,1,1)` complex128。`refer/runs/README.md` 与
+  `refer/AGENTS.md` 同步；本批为发布后工作区修改，未提交/未重打标签。
+
+## 23. 2026-12-22 refer/runs 修订：E≥2、输出数据不入 runs、重跑 laplace-eigen
+
+按用户指示修订（§22 的 E=1 与 refer/runs outputs 归档口径被本节覆盖）：
+
+- `laplace-eigen` 脚本 `eigen_count` 改为 **2**（E≥2），源数
+  `S*E*T = 4*2*16 = 128`，`mrhs_batch=8`；每时间片用 `laplace_eigen`
+  求 2 个最低本征向量；tSSEE perambulator 输出全局形状改为
+  `[16,4,4,2,2]`（16 文件/脚本）。
+- `runs/` 中不记录示例输出数据文件：脚本 `out_dir` 改回
+  `data/tmp/refer-runs/`；删除 `refer/runs/outputs/`；仅保留
+  `refer/runs/logs/` 中 12 份运行日志。
+- **E=2 重跑 4 个 laplace-eigen 脚本全部 PASS**（point/wall 结果不变）：
+  - cuda MG job 76331572，Elapsed 00:02:26，max residual 6.104e-09；
+  - cuda bistabcg job 76331632，Elapsed 00:00:51，max residual 6.189e-09；
+  - kupl MG job 76332013，Elapsed 00:16:53，max residual 4.907e-09；
+  - kupl bistabcg job 76331666，Elapsed 00:06:55，max residual 6.194e-10；
+  - 每作业 1 node/4 tasks/2 CPU（cuda dcu:4、kupl dcu:1），`squeue` 为空。
+- 输出形状校验：12SC 8 个 `(12,4,3,8,16,16,16)` complex128；tSSEE 64 个
+  `(16,4,4,2,2)` complex128，位于 `data/tmp/refer-runs/`；`refer/runs/README.md`
+  与 `refer/AGENTS.md` 同步。
+
+## 24. 2026-12-22 pip 安装态 CLI/--selftest 原生库指向修正
+
+按用户报告的「pip 安装 pyqcu 后 `pyqcu` / `pyqcu --selftest` 在环境中存在
+其他版本 `libqcu.so` 时指向错误」修正：
+
+- **KUPL**（`pyqcu/kupl/_paths.py`）：区分源码 checkout 与 pip 安装态；
+  安装态优先包内 `pyqcu/kupl/libqcu.so`（再 build/`PYQCU_KUPL_LIB` 后备），
+  不再被环境中的其他 `libqcu.so` / 陈旧 `PYQCU_KUPL_LIB` 劫持；源码 checkout
+  保留 `PYQCU_KUPL_LIB` 优先的开发语义。
+- **CUDA**（新增 `pyqcu/cuda/_paths.py`，`pyqcu/__main__.py` 接入）：诊断与
+  selftest 以 Cython 桥伴随的 `$ORIGIN/libqcu.so` 为准，`PYQCU_CUDA_LIB` 仅
+  作为无伴随库时的后备，不再在 CLI 中误报他处库；`setup.py` 扩展链接增加
+  `-Wl,--disable-new-dtags`，强制 `DT_RPATH`（优先于 `LD_LIBRARY_PATH`）防止
+  环境中的同名 `libqcu.so` 劫持 CUDA 桥。
+- **fail-closed 校验**（`pyqcu/_selftest.py`）：KUPL/CUDA 层读取
+  `/proc/self/maps` 实际映射的 `libqcu.so` 路径，与解析的包内库不一致时直接
+  FAIL（`loaded wrong libqcu.so`），并在 JSON 报告 `library` 字段；CLI 文本
+  新增 `cuda lib` 行。
+- **测试与同步**：`test_cli_selftest.py` 新增 installed-KUPL bundle 优先、
+  CUDA 忽略环境 override 取伴随库、selftest 拒绝外来已映射库三项测试；
+  **27 passed**。同步 `pyqcu/kupl/__init__.py`、`pyqcu/cuda/AGENTS.md`、
+  `docs/{en,zh}/install.md` 运行时变量说明与
+  `skills/pyqcu-pypi-release/SKILL.md`。
+- 当前未重打 tag、未发布新版本（0.5.1 已发布）；改动在工作区。

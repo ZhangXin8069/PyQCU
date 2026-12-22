@@ -155,10 +155,13 @@ site-packages/pyqcu/cuda/qcu.cpython-312-x86_64-linux-gnu.so   # Cython 桥
 - Cython 扩展用 `$ORIGIN` rpath（`runtime_library_dirs=["$ORIGIN"]` +
   `-Wl,-rpath,$ORIGIN`，setup.py:248），桥与 `pyqcu/cuda/libqcu.so` 同目录
   即可解析。
-- KUPL 运行期查找顺序（`pyqcu/kupl/qcu.py:38-52`）：`PYQCU_KUPL_LIB`
-  环境变量 → 包内 `pyqcu/kupl/libqcu.so` → 包内 `pyqcu/kupl/build/libqcu.so`
-  → 源码树 `cpp/kupl/qcu/libqcu.so`；全落空时 `FileNotFoundError` 列出全部
-  候选。
+- KUPL 运行期查找顺序（`pyqcu/kupl/_paths.py`）：pip 安装态优先包内
+  `pyqcu/kupl/libqcu.so` → 包内 `build/libqcu.so` → `PYQCU_KUPL_LIB` 后备；
+  源码 checkout 才优先 `PYQCU_KUPL_LIB` → 包内 → 源码树 `cpp/kupl/qcu/`。
+  安装态不再被环境中其他 `libqcu.so` 劫持；全落空时 `FileNotFoundError`
+  列出全部候选。CUDA 桥通过 `$ORIGIN` 加载同目录 `pyqcu/cuda/libqcu.so`，
+  setup.py 用 `-Wl,--disable-new-dtags` 固定为 `DT_RPATH`；`pyqcu --selftest`
+  读取 `/proc/self/maps` 并在实际映射了其他 `libqcu.so` 时 fail-closed。
 - 诊断入口 `pyqcu` / `python -m pyqcu` / `--json`
   （`pyqcu/__main__.py`）：打印 version、`pyqcu.__file__`、
   numpy/torch/h5py/mpi4py 版本、KUPL 库路径与导出符号数、CUDA 桥路径。
@@ -298,8 +301,9 @@ site-packages/pyqcu/cuda/qcu.cpython-312-x86_64-linux-gnu.so   # Cython 桥
 - `mpirun -np N pyqcu --version/--help` 在 0.1.7 会打印 N 份。0.1.8 在
   argparse 前预扫描 `OMPI_COMM_WORLD_RANK`/`PMI_RANK`/`SLURM_PROCID` 等，
   非零 rank 静默返回 0，不 import mpi4py。
-- 干净安装复验要用 `env -u PYTHONPATH -u PYQCU_KUPL_LIB` 再 `source env.sh`，
-  确保命中 venv 的 console script；PyPI simple index 仍可能需轮询 1-2 次。
+- 干净安装复验仍要 `env -u PYTHONPATH`（避免源码树遮蔽 venv 的 console
+  script）再 `source env.sh`；安装态现优先包内 `libqcu.so`，`PYQCU_KUPL_LIB`
+  等环境变量不再劫持 pip 安装的 pyqcu；PyPI simple index 仍可能需轮询 1-2 次。
 - Python 包层矩阵：3.10.22/3.11.18/3.13.18 的 sdist `--no-deps` 安装、
   `import pyqcu`、`--version`、`compileall` 全过；3.12 由干净 PyPI venv 覆盖；
   3.14 系统缺 `ensurepip`，用 `setup.py build` + `PYTHONPATH=build/lib` 验证。

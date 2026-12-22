@@ -1,0 +1,78 @@
+[c10r3n17:03346] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03343] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03344] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03345] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+gauss_gauge: init=0.1753s run=0.1379s
+[c10r3n17:03346] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03345] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03343] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03344] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+stout_smear: init=0.0001s run=0.1349s
+[c10r3n17:03346] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03343] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03345] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03344] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03343] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03346] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03344] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03345] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03345] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03346] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03344] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03343] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03345] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03343] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03346] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03344] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+mrhs: init=0.2740s run=30.7082s
+[c10r3n17:03344] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03343] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03346] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03345] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03346] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03344] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03345] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03343] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03343] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03346] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03345] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+[c10r3n17:03344] osc_ucx_component.c:375  Error: OSC UCX component priority set inside component query failed
+
+matvec: init=0.1969s run=0.2297s
+propagator save: 0.0657s
+PASS kupl wall bistabcg sources=12 max_residual=5.914e-10

@@ -1,9 +1,11 @@
 """KUPL CPU backend: ctypes binding and multigrid wrappers.
 
 The native library is an independent C++17 MPI+OpenMP implementation.  The
-binding searches, in order, ``PYQCU_KUPL_LIB``, the installed
-``pyqcu/kupl/libqcu.so``, and the source checkout.  Importing this package is
-lazy; the library is loaded when :mod:`pyqcu.kupl.qcu` is imported.
+binding searches package-local ``pyqcu/kupl/libqcu.so`` before ambient
+overrides for installed packages, while a source checkout honors
+``PYQCU_KUPL_LIB`` first (then the staged copy and C++ build tree).  Importing
+this package is lazy; the library is loaded when :mod:`pyqcu.kupl.qcu` is
+imported.
 
 The public entry points are:
 

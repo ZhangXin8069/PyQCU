@@ -11,6 +11,7 @@ DCU/DTK 复用本包的 Cython ABI，但 native 库由
 | 文件 | 用途 |
 |---|---|
 | `__init__.py` | 使 `pyqcu.cuda` 成为合法 Python 包（2026-07-28 R3 增加） |
+| `_paths.py` | CUDA 桥伴随 `libqcu.so` 路径解析：`$ORIGIN` 同目录/上级优先，`PYQCU_CUDA_LIB` 仅作缺伴随库时后备；供 CLI/`--selftest` 报告与实际映射校验 |
 | `qcu/qcu.pyx` | Cython 扩展源码 — 包装 `pyqcu.h` 的 C 函数（`applyInitQcu`、`applyWilsonDslashQcu` 等） |
 | `qcu/qcu.pxd` | Cython 声明 — `cdef extern` 块匹配 `pyqcu.h`（所有函数声明带 `nogil`） |
 | `qcu/qcu_api.pxd` | pxd 别名声明（`from qcu_api cimport X as _c_X`）— pxd 声明名不得与 pyx 内 def 同名，否则被覆盖为 Python 函数 |

@@ -71,15 +71,21 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
-assert report["version"] == "0.5.1"
+assert report["version"] == "0.5.2"
 print("diagnostics OK", report["version"])
 ```
 
 ## Runtime variables
 
-- `PYQCU_KUPL_LIB`, `PYQCU_CUDA_LIB`: explicit native library paths (lookup
-  otherwise uses the package-local `pyqcu/kupl/libqcu.so` and
-  `pyqcu/cuda/libqcu.so`).
+- `PYQCU_KUPL_LIB`: KUPL library fallback for source checkouts or when the
+  packaged `pyqcu/kupl/libqcu.so` is absent. An installed package always
+  prefers its bundled `pyqcu/kupl/libqcu.so`, even if another `libqcu.so`
+  exists on the environment or `PYQCU_KUPL_LIB` points elsewhere.
+- `PYQCU_CUDA_LIB`: last-resort diagnostic fallback only when no companion
+  library exists next to the CUDA bridge. The Cython bridge loads its
+  companion `pyqcu/cuda/libqcu.so` through `$ORIGIN` with `DT_RPATH`; ambient
+  `LD_LIBRARY_PATH` libraries cannot replace it, and `pyqcu --selftest` fails
+  closed if a different `libqcu.so` was mapped into the process.
 - `PYQCU_CUDA_BLOCK_SIZE`: runtime launch block size `16`, `32`, `64`, `128`
   or `256` (default `256`) for CUDA/DCU production kernels.
 - `PYQCU_MG_COARSE_C64=1`: c128-fine/c64-coarse mixed Legacy-MG hierarchy;

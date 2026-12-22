@@ -69,15 +69,9 @@ def _kupl_status() -> dict:
 
 
 def _cuda_library_path(origin: str) -> Path | None:
-    override = os.environ.get("PYQCU_CUDA_LIB")
-    candidates = [Path(override)] if override else [
-        Path(origin).parent / "libqcu.so",
-        Path(origin).parent.parent / "libqcu.so",
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return None
+    from pyqcu.cuda._paths import cuda_library_path
+
+    return cuda_library_path(origin)
 
 
 def _cuda_status() -> dict:
@@ -350,6 +344,8 @@ def main(argv=None) -> int:
     print(f"kupl        : {kupl.get('path', kupl.get('error'))}")
     cuda = report["backends"]["cuda"]
     print(f"cuda bridge : {cuda.get('path', cuda.get('error'))}")
+    if cuda.get("library"):
+        print(f"cuda lib    : {cuda['library']}")
     return 0
 
 

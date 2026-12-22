@@ -9,7 +9,7 @@
 | `multigrid_analysis_20260717.md` | CUDA C++ MultiGrid 编写与优化解析（markdown） |
 | `multigrid_analysis_20260717.pdf` | 同上（PDF 报告） |
 | `multigrid_analysis_20260717.tex` | 同上（LaTeX 源码） |
-| `runs/` | 12 个多 rank PyQCU 实际运行脚本与同名 sbatch（4 ranks × cuda-qcu/kupl-qcu × point/wall/laplace-eigen × multigrid/bistabcg × stout-smear × complex128；L8 gauss-gauge 实跑 PASS，保留 L24 lime-gauge 调用注释），见 `runs/README.md` |
+| `runs/` | 12 个简单多 rank PyQCU 示例与同名 sbatch（4 ranks grid 1 2 2 1 × cuda-qcu/kupl-qcu × point/wall/laplace-eigen × multigrid/bistabcg × stout-smear × complex128；顶部预设无 CLI、init/run 计时、matvec 独立残差、LIME/HDF5 导入仅两行注释、sbatch 只用 mpirun 无 srun；point/wall 按 refer/huzc 用 12 个 S*C 源与 12SC 根辅助函数，laplace-eigen 按 refer/sush 用 E>=2 的 S*E*T=128 源与 tSSEE 根辅助函数；运行日志保存在 `runs/logs/`，输出数据文件写到 `data/tmp/refer-runs/` 不在 runs 中记录），见 `runs/README.md` |
 | `huzc/main_pion_C2.py` | 外部提供的 pion 两点关联函数脚本（PyQUDA/EasyDistillation），保留来源名称 |
 | `huzc/quda_mg.py` | 外部提供的介子两点关联函数脚本（PyQUDA，动量投影与 loop 收缩），保留来源名称 |
 

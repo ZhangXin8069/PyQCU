@@ -48,6 +48,10 @@
 
 ## 发布与开发说明
 
+- 0.5.2 修复 pip 安装态原生库解析：包内 KUPL/CUDA 库优先于环境中的其他
+  `libqcu.so` 与覆盖变量，CUDA 桥以 `DT_RPATH` 加载伴随库，`pyqcu --selftest`
+  在实际映射外来 `libqcu.so` 时 fail-closed；同时 `refer/runs/` 示例按
+  refer/huzc 12SC 与 refer/sush tSSEE（E=2、128 源）约定更新并归档运行日志。
 - 0.5.1 新增三端可用的根门面 `pyqcu.gauss_gauge`，将文档功能实例改为开头
   集中预设参数、规范场必过 `pyqcu.stout_smear` 的完整可复制脚本，并在
   `refer/runs/` 留下 12 组多 rank L8/L24 参考运行脚本。

@@ -12,6 +12,7 @@ that runs must pass its independent residual check.
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from typing import Any, Iterable
@@ -71,6 +72,40 @@ def _validate_lattice(lattice_shape: Iterable[int]) -> tuple[int, int, int, int]
     if any(value < 4 for value in shape):
         raise ValueError("self-test lattice extents must be at least 4")
     return shape  # type: ignore[return-value]
+
+
+def _loaded_libqcu_paths() -> set[str]:
+    """Return real paths of every ``libqcu.so`` mapped in this process."""
+    loaded: set[str] = set()
+    try:
+        with open("/proc/self/maps", "r", encoding="utf-8") as handle:
+            for line in handle:
+                fields = line.split()
+                if not fields:
+                    continue
+                path = fields[-1]
+                if path.startswith("/") and os.path.basename(path) == "libqcu.so":
+                    loaded.add(os.path.realpath(path))
+    except OSError:
+        pass
+    return loaded
+
+
+def _verify_loaded_library(backend: str, expected: str) -> str:
+    """Fail closed if the process mapped a different ``libqcu.so``.
+
+    Diagnostics must describe the library actually running in this process.
+    Reading ``/proc/self/maps`` catches an ambient ``LD_LIBRARY_PATH`` or
+    preloaded foreign library that hijacked a bridge without changing the
+    package-local path reported by the resolver.
+    """
+    expected_path = os.path.realpath(str(expected))
+    loaded = _loaded_libqcu_paths()
+    if loaded and expected_path not in loaded:
+        raise RuntimeError(
+            f"{backend} loaded wrong libqcu.so: expected {expected_path}, "
+            f"loaded {sorted(loaded)}")
+    return expected_path
 
 
 def _source(shape: tuple[int, int, int, int], seed: int,
@@ -176,11 +211,12 @@ def _kupl_layer(shape: tuple[int, int, int, int]) -> dict[str, Any]:
     if not relative < 2.0e-4:
         raise RuntimeError(
             f"KUPL full residual {relative:.3e} is not below 2e-4")
+    library = _verify_loaded_library("kupl", str(qcu.library_path()))
     return {
         "status": "PASS",
         "backend": "kupl",
         "device": "cpu",
-        "library": str(qcu.library_path()),
+        "library": library,
         "iterations": iterations,
         "true_residual": relative,
         "residual_scope": str(result.residual_scope),
@@ -260,10 +296,22 @@ def _cuda_layer(shape: tuple[int, int, int, int]) -> dict[str, Any]:
     if not relative < 2.0e-4:
         raise RuntimeError(
             f"CUDA full residual {relative:.3e} is not below 2e-4")
+    from .cuda._paths import cuda_library_path
+
+    bridge = getattr(cuda_qcu, "__file__", None)
+    expected = cuda_library_path(bridge) if bridge else None
+    loaded = _loaded_libqcu_paths()
+    if expected is not None:
+        library = _verify_loaded_library("cuda", str(expected))
+    elif loaded:
+        library = sorted(loaded)[0]
+    else:
+        library = None
     return {
         "status": "PASS",
         "backend": "cuda",
         "device": torch.cuda.get_device_name(device),
+        "library": library,
         "capability": ".".join(
             str(value) for value in torch.cuda.get_device_capability(device)),
         "iterations": iterations,

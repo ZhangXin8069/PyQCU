@@ -5,6 +5,15 @@ This module deliberately has **no** import-time side effects: it does not load
 must be able to report whether the KUPL library is installed on a machine where
 the binding cannot be imported, and importing :mod:`pyqcu.kupl.qcu` has both
 side effects (map the library, and historically query the MPI rank at import).
+
+Resolution order:
+
+* installed package (``pyqcu/kupl/libqcu.so`` bundled by the sdist build):
+  package-local library first, then ``PYQCU_KUPL_LIB`` as a fallback when the
+  bundled library is absent.  Ambient libraries on the environment therefore
+  cannot hijack a pip-installed package;
+* source checkout: explicit ``PYQCU_KUPL_LIB`` first (development overrides
+  from ``env.sh``), then the staged package copy and the C++ build tree.
 """
 
 from __future__ import annotations
@@ -21,15 +30,30 @@ _REPO = Path(__file__).resolve().parents[2]
 _LIBRARY_NAMES = ("libqcu.so",)
 
 
+def _is_source_checkout() -> bool:
+    """Return True when this package is imported from a source checkout."""
+    return ((_REPO / "pyproject.toml").is_file()
+            and (_REPO / "cpp" / "kupl" / "qcu").is_dir())
+
+
 def _library_candidates() -> list[Path]:
     requested = os.environ.get("PYQCU_KUPL_LIB")
-    candidates = [Path(requested).expanduser()] if requested else []
-    for name in _LIBRARY_NAMES:
-        candidates.append(_PACKAGE_DIR / name)
-        candidates.append(_PACKAGE_DIR / "build" / name)
-        candidates.append(_REPO / "cpp" / "kupl" / "qcu" / name)
-        candidates.append(_REPO / "cpp" / "kupl" / "qcu" / "build" / name)
-    return candidates
+    override = [Path(requested).expanduser()] if requested else []
+    package = [
+        _PACKAGE_DIR / name for name in _LIBRARY_NAMES
+    ] + [
+        _PACKAGE_DIR / "build" / name for name in _LIBRARY_NAMES
+    ]
+    if _is_source_checkout():
+        source = [
+            _REPO / "cpp" / "kupl" / "qcu" / name
+            for name in _LIBRARY_NAMES
+        ] + [
+            _REPO / "cpp" / "kupl" / "qcu" / "build" / name
+            for name in _LIBRARY_NAMES
+        ]
+        return override + package + source
+    return package + override
 
 
 def library_path() -> Path:
@@ -44,4 +68,7 @@ def library_path() -> Path:
         "build it with `bash install.sh kupl` or set PYQCU_KUPL_LIB")
 
 
-__all__ = ["_LIBRARY_NAMES", "_library_candidates", "library_path"]
+__all__ = [
+    "_LIBRARY_NAMES", "_is_source_checkout", "_library_candidates",
+    "library_path",
+]

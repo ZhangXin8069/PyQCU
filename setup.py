@@ -464,7 +464,7 @@ def _cuda_extension() -> Extension:
         libraries=["qcu"],
         language="c++",
         extra_compile_args=["-O3", "-std=c++11"],
-        extra_link_args=["-Wl,-rpath,$ORIGIN"],
+        extra_link_args=["-Wl,--disable-new-dtags", "-Wl,-rpath,$ORIGIN"],
     )
 
 

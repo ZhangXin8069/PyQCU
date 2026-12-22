@@ -57,6 +57,12 @@ documented on the previous pages.
 
 ## Release and development notes
 
+- Version 0.5.2 fixes installed-package native library resolution: bundled
+  KUPL/CUDA libraries take precedence over ambient `libqcu.so` libraries and
+  environment overrides, the CUDA bridge links its companion with
+  `DT_RPATH`, and `pyqcu --selftest` fails closed if a foreign `libqcu.so` is
+  mapped. It also updates the `refer/runs/` examples to refer/huzc 12SC and
+  refer/sush tSSEE (E=2, 128 sources) conventions with archived run logs.
 - Version 0.5.1 adds the root `pyqcu.gauss_gauge` facade on all three
   backends, rewrites the documentation examples as complete runnable scripts
   with top-level presets and mandatory `pyqcu.stout_smear`, and archives the

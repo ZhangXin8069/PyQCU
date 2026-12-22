@@ -68,14 +68,19 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
-assert report["version"] == "0.5.1"
+assert report["version"] == "0.5.2"
 print("diagnostics OK", report["version"])
 ```
 
 ## 运行时变量
 
-- `PYQCU_KUPL_LIB`、`PYQCU_CUDA_LIB`：显式原生库路径（未设置时使用包内
-  `pyqcu/kupl/libqcu.so` 与 `pyqcu/cuda/libqcu.so`）。
+- `PYQCU_KUPL_LIB`：源码 checkout 或包内 `pyqcu/kupl/libqcu.so` 缺失时的
+  KUPL 后备路径；pip 安装的包始终优先使用包内 `pyqcu/kupl/libqcu.so`，即使
+  环境中存在其他 `libqcu.so` 或 `PYQCU_KUPL_LIB` 指向他处。
+- `PYQCU_CUDA_LIB`：仅当 CUDA 桥旁没有伴随库时的诊断后备路径。Cython 桥通过
+  `$ORIGIN` + `DT_RPATH` 加载包内 `pyqcu/cuda/libqcu.so`，环境中的
+  `LD_LIBRARY_PATH` 不能替换它；若进程实际映射了其他 `libqcu.so`，
+  `pyqcu --selftest` 会 fail-closed 报错。
 - `PYQCU_CUDA_BLOCK_SIZE`：CUDA/DCU 生产内核运行时启动 block size，
   可选 `16/32/64/128/256`（默认 `256`）。
 - `PYQCU_MG_COARSE_C64=1`：c128 细层/c64 粗层混合 Legacy-MG 层级；追加

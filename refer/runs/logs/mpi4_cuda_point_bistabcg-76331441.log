@@ -1,0 +1,38 @@
+lattice set whole time:0.025785761 sec
+lattice set whole time:0.029980791 sec
+lattice set whole time:0.029224957 sec
+lattice set whole time:0.031110565 sec
+gauss_gauge: init=0.1474s run=0.0901s
+lattice set whole time:0.081723366 sec
+lattice set whole time:0.080177582 sec
+lattice set whole time:0.054229111 sec
+lattice set whole time:0.052523670 sec
+stout_smear: init=0.0001s run=0.1053s
+lattice set whole time:0.036446560 sec
+lattice set whole time:0.036446239 sec
+lattice set whole time:0.043451836 sec
+lattice set whole time:0.039661915 sec
+lattice set whole time:0.032050079 sec
+lattice set whole time:0.032402237 sec
+lattice set whole time:0.030550236 sec
+lattice set whole time:0.030558245 sec
+lattice set whole time:2.014155640 sec
+lattice set whole time:2.014356934 sec
+mrhs: init=0.1419s run=2.0150s
+lattice set whole time:2.014143188 sec
+lattice set whole time:2.014166504 sec
+lattice set whole time:0.033196156 sec
+lattice set whole time:0.033661106 sec
+lattice set whole time:0.033857910 sec
+lattice set whole time:0.033861595 sec
+lattice set whole time:0.031277916 sec
+lattice set whole time:0.031325268 sec
+lattice set whole time:0.031166553 sec
+lattice set whole time:0.031162876 sec
+matvec: init=0.0718s run=0.0294s
+lattice set whole time:0.039125919 sec
+lattice set whole time:0.039360474 sec
+lattice set whole time:0.039363197 sec
+lattice set whole time:0.040005749 sec
+propagator save: 0.1000s
+PASS cuda point bistabcg sources=12 max_residual=4.801e-09
