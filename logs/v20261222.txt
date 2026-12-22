@@ -1439,3 +1439,46 @@ sbatch + README**：
   `docs/{en,zh}/install.md` 运行时变量说明与
   `skills/pyqcu-pypi-release/SKILL.md`。
 - 当前未重打 tag、未发布新版本（0.5.1 已发布）；改动在工作区。
+
+## 25. 正式发布记录：PyQCU 0.5.2（2026-12-22 10:29–10:39）
+
+任务链 push～tag并发布（0.5.1 之后补丁版本；0.5.1 已发布不可变）。
+
+- **版本落点**：`pyproject.toml` / `pyqcu/__init__.py` / `docs/{en,zh}/conf.py`
+  升至 **0.5.2**；`docs/{en,zh}/install.md` 断言、`overview.md` 版本说明、
+  `supplement.md` 发布说明同步；`release_check --check-version-free` 报
+  `OK: pyqcu 0.5.2 is free on PyPI`。
+- **发布内容**：修复 pip 安装态原生库解析——KUPL 安装态优先包内
+  `pyqcu/kupl/libqcu.so`（源码 checkout 才保留 `PYQCU_KUPL_LIB` 优先），
+  CUDA 诊断/selftest 使用桥旁伴随 `$ORIGIN/libqcu.so` 且链接加
+  `-Wl,--disable-new-dtags` 固定 `DT_RPATH`，`pyqcu --selftest` 通过
+  `/proc/self/maps` fail-closed 检查实际映射库并报告 `library`；同步
+  `docs/{en,zh}/install.md` 与 `skills/pyqcu-pypi-release/SKILL.md`。
+  `refer/runs/` 12 个示例按 refer/huzc 12SC（point/wall，12 源）与
+  refer/sush tSSEE（laplace-eigen，E=2，128 源）约定更新并归档日志；
+  输出数据文件不记录在 `refer/runs`，写到 `data/tmp/refer-runs/`。
+- **发布提交**：`ef18aa5dc37559ac69095137ba214857aa78ee7c`
+  （`release: PyQCU 0.5.2 — native library resolution fix and refer/runs
+  conventions`）。
+- **sdist**：`dist/pyqcu-0.5.2.tar.gz`，**1,693,973 B**，sha256
+  `e64b37967fc849eb621ff0d4a4a2d08ac7d71e50eadf4e1071700dd8b2128fee`；
+  sdist `pyqcu/testing` 0、无 `.so`、`pyqcu.test` 24 模块、`twine check`
+  PASSED。
+- **离线发布门 + quick 门**（作业 **76332972**，1 node/1 task/4 CPU/1 DCU，
+  Elapsed **00:05:18**，ExitCode 0:0）：quick gate **30/30 PASS**
+  （8x8x8x16 c64，239.02 s）；`release_check --offline` **16/16 PASS，
+  gate PASS**（version、sdist 成员/一致性/无 home 路径、无 testing/二进制、
+  双语围栏、docs examples **20 ok / 0 skipped / 0 failed**、Sphinx en/zh
+  exit=0）；日志 `data/tmp/slurm/release-gate-052-76332972.log`。
+- **PyPI**：`twine upload --non-interactive dist/pyqcu-0.5.2.tar.gz` rc=0
+  （仅 sdist）；PyPI JSON version=0.5.2、6 个 project_urls 齐全、描述含
+  `## Repositories`、产物 sha256 与本地一致；simple index 已出现
+  `pyqcu-0.5.2.tar.gz`。
+- **在线探针**（登录节点 `release_check --online`）：**23/23 PASS，gate PASS**
+  （PyPI JSON/links/repositories/latest/simple index、RTD en/latest 与
+  zh-cn/latest `version_present=True`，其余 16 项同离线门）。
+- **推送与镜像**：`ef18aa5d…` 已推 GitLab（`7079018e..ef18aa5d`）与 Gitee
+  （`7079018e..ef18aa5d`）；GitHub mirror API `commits/main` 回读
+  `ef18aa5dc37559ac69095137ba214857aa78ee7c`；RTD 中英 latest 第 4 次轮询
+  确认 0.5.2。标签 `stab85`（follow `stab84`，注于发布记录提交）；
+  `squeue -u $USER` 为空。
