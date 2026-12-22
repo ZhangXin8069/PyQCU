@@ -1482,3 +1482,28 @@ sbatch + README**：
   `ef18aa5dc37559ac69095137ba214857aa78ee7c`；RTD 中英 latest 第 4 次轮询
   确认 0.5.2。标签 `stab85`（follow `stab84`，注于发布记录提交）；
   `squeue -u $USER` 为空。
+
+
+## 26. 2026-12-22 L32 最新实测数据汇总工作簿（docs/L32_latest_measurements_20261222.xlsx）
+
+按用户指示把最新可用的 L32 生产 4-rank 数据（§2.6，0.4.0 内核库 `54e5f81d…`）
+整理为单个 Excel 工作簿并存放在 `docs/`：
+
+- **文件**：`docs/L32_latest_measurements_20261222.xlsx`（37,233 B，sha256
+  `74cb1ce875fb4538c68bf11ac1ccbe31828e2a3e2da6234e9b42e005dfa4d854`），
+  生成脚本 `refer/huzc/make_l32_workbook.py`（读取
+  `data/refer_runs/huzc/L32/l32_prod_040_qcu_summary.json`、`qcu_tune_040.json`、
+  `compare_*.json` 与 `huzc_L32_quda_mrhs1_tuned_040.log`；需
+  `PYTHONPATH=data/tmp/l32-workbook-pydeps` 的 openpyxl）。
+- **13 个工作表**：`00_README`、`01_Dashboard`（KPI 表 + 比值表 + **全部 9 张图表
+  合在一起**：纯 solve/总阶段/QUDA-QCU 比值/迭代/真残差/显存/分片 solve/阶段
+  堆叠/tune 候选）、`02_Summary`、`03_Solve_Slices`、`04_Stage_Breakdown`、
+  `05_Iterations_Residual`、`06_Tune_Candidates`、`07_Memory`、
+  `08_CPU_Accuracy`、`09_Config`、`10_Job_Ledger`、`11_Evidence_Notes`、
+  `12_Chart_Data`。
+- **核心数值**：默认 MG solve 187.456 s / 3.72× vs QUDA 697.550 s；best-MG
+  166.915 s / 4.18×；混合精度 BiCGStab 475.194 s / 1.47×；总阶段 381.588 /
+  483.362 / 490.700 s vs 1212.810 s；全部 PASS、CPU rel_l2 PASS、gate disabled
+  0，QUDA tuning on tunecache 259 行；工作簿内保留 dof 12 20 与 §2.3 10.8 s
+  setup 口径不可混用的警示。
+- 同步 `.gitignore` 单文件例外与 `docs/AGENTS.md` 文件索引；未提交/未重打标签。
