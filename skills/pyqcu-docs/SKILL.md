@@ -66,8 +66,14 @@ python -m pyqcu.testing.release_check --offline   # 已包含双站 -W
 ```
 
 - 中英围栏块逐字节一致（`python` 与 `bash` 都比）；每个 python 块要有 `assert` 或
-  `# docs-skip`/`# pseudo-code`；当前中英合计基线 8 ok / 12 skipped / 0 failed
-  （每侧 4 ok / 6 skipped）。
+  `# docs-skip`/`# pseudo-code`；当前中英合计基线 **20 ok / 0 skipped / 0 failed**
+  （每侧 10 ok / 0 skipped）。
+- 功能实例必须是可直接复制运行的**完整脚本**：开头集中预设 `backend`/`device`/
+  `dtype`/`lat_size`/`grid_size`/`seed`/`sigma`/`stout_*`/solver 等可调参数，
+  只改一个变量即可测试不同场景；示例里的规范场除 LIME/HDF5 导入分支外一律由
+  `pyqcu.gauss_gauge` 生成，并且所有规范场（含导入的）必须经过
+  `pyqcu.stout_smear` 后才作为 `gauge` 使用。不要把完整示例标成 `docs-skip`
+  逃避门禁；新增脚本要能在 CPU 参考后端或已构建 KUPL 上直接通过。
 - 版本同步点：`docs/{en,zh}/conf.py` 的 `release`、`install.md` 的已执行版本
   断言（`assert report["version"] == "<ver>"`）、`overview.md` 的版本号随发布
   版本一起改；漏改 `install.md` 会让 `docs_examples` 直接失败，不是外观问题。

@@ -70,6 +70,7 @@ between `init()` and `end()`.
 | `pyqcu.laplace_matvec` | 3D gauge-covariant Laplacian, three backends |
 | `pyqcu.laplace_eigen` | multi-batch 3D Laplacian eigenpairs, three backends |
 | `pyqcu.stout_smear` | multi-gauge stout smearing, three backends |
+| `pyqcu.gauss_gauge` / `pyqcu.GaussGauge` | deterministic multi-field Gaussian SU(3) gauge generation, three backends (native backends compress parity internally and return canonical `[3,3,4,x,y,z,t]` outputs) |
 
 The 87 root production helpers (`pyqcu.get_*` / `pyqcu.save_*`) cover
 LIME/QDP/PyQUDA/HDF5/NPY I/O, parity/layout conversion, local/global gathers,
@@ -82,14 +83,34 @@ import math
 
 import pyqcu
 import pyqcu.cann as torch
-from pyqcu import lattice
 
 lat = (4, 4, 4, 8)
 mass, csw = 0.05, 1.160920226
 device = torch.device("cpu")
 dtype = torch.complex64
-U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
-lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+raw = [torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)]
+gauge_facade = pyqcu.gauss_gauge().give(
+    local_gauge_out_list_in_CCDxyzt=raw,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    gauss_gauge_batch=1, backend="torch", seed=7, sigma=0.1,
+    dtype=dtype, device=device,
+)
+gauge_facade.init()
+gauge_facade.run()
+gauge_facade.end()
+smeared = [torch.zeros_like(raw[0])]
+smear_facade = pyqcu.stout_smear().give(
+    local_gauge_out_list_in_CCDxyzt=smeared,
+    local_gauge_in_list_in_CCDxyzt=raw,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    stout_smear_batch=1, backend="torch",
+    nstep=1, rho=0.125, dir_ignore=4,
+)
+smear_facade.init()
+smear_facade.run()
+smear_facade.end()
+U = smeared[0]
+torch.manual_seed(7)
 b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
 x = [torch.zeros_like(b)]
 solver = pyqcu.mrhs().give(
@@ -175,8 +196,9 @@ The production solver in the source checkout is
 `pyqcu/testing/simple/mpi/worker.py`; it adds LIME input, native multi-level
 cache build/reuse, and the full JSON ledger.  Python embedding should use the
 root shortcuts `pyqcu.mrhs`, `pyqcu.matvec`, `pyqcu.laplace_matvec`,
-`pyqcu.laplace_eigen`, `pyqcu.stout_smear` and the `pyqcu.get_*` / `pyqcu.save_*`
-helpers documented in the Quick Start, Core Features and Auxiliary Features pages.
+`pyqcu.laplace_eigen`, `pyqcu.stout_smear`, `pyqcu.gauss_gauge` and the
+`pyqcu.get_*` / `pyqcu.save_*` helpers documented in the Quick Start, Core
+Features and Auxiliary Features pages.
 
 ## Autotune the solver configuration
 

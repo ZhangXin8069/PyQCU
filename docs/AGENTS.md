@@ -37,7 +37,10 @@ PyQCU 参考文档。
 `docs/en/` 与 `docs/zh/`，在 RTD 网页按语言指定；项目 slug 固定为 `pyqcu`。
 站点视角是已安装的 `pip install pyqcu` 包，不引用仓库内 `pyqcu/testing`
 路径；确需源码仓库的段落必须显式标注。`docs/` 根目录的研究报告与 `.tex`
-不在站点源文内。
+不在站点源文内。功能实例为可直接复制运行的完整脚本，开头集中预设
+`backend`/`device`/`dtype`/`lat_size`/`grid_size` 等可调参数；规范场除
+LIME/HDF5 导入分支外由 `pyqcu.gauss_gauge` 生成，所有规范场统一经过
+`pyqcu.stout_smear` 后才作为 `gauge` 使用。
 
 ## 核心操作规范
 

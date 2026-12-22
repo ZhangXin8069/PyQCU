@@ -48,6 +48,9 @@
 
 ## 发布与开发说明
 
+- 0.5.1 新增三端可用的根门面 `pyqcu.gauss_gauge`，将文档功能实例改为开头
+  集中预设参数、规范场必过 `pyqcu.stout_smear` 的完整可复制脚本，并在
+  `refer/runs/` 留下 12 组多 rank L8/L24 参考运行脚本。
 - 0.4.0 引入融合多右端内核与 C++ levels=3 tagged Galerkin transition builder；
   0.4.1 修复 NVIDIA CUDA 构建：DTK/AMDGPU float 舍入 inline asm 仅在 AMDGPU
   目标保留，其他目标使用 `__fmul_rn`/`__fadd_rn`/`__fsub_rn`/`__fmaf_rn`；

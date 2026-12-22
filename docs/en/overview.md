@@ -1,12 +1,13 @@
 # Overview
 
-This documentation describes PyQCU 0.5.0. PyQCU provides lattice-QCD Dirac operators and solvers for four-dimensional
+This documentation describes PyQCU 0.5.1. PyQCU provides lattice-QCD Dirac operators and solvers for four-dimensional
 gauge fields. The public Python port is the set of **root shortcuts** exported
 directly on `pyqcu`:
 
-- four-stage production facades: `pyqcu.mrhs` (`dirac_mrhs`),
+- six four-stage production facades: `pyqcu.mrhs` (`dirac_mrhs`),
   `pyqcu.matvec` (`dirac_matvec`), `pyqcu.laplace_matvec`,
-  `pyqcu.laplace_eigen`, `pyqcu.stout_smear`;
+  `pyqcu.laplace_eigen`, `pyqcu.stout_smear`, `pyqcu.gauss_gauge`
+  (`GaussGauge`);
 - root production helpers: `pyqcu.get_*` and `pyqcu.save_*` for layouts,
   LIME/HDF5/NPY I/O, sources, boundary phases, spin bases, eigen lists,
   perambulators and propagators.
@@ -31,7 +32,7 @@ device for native production runs; distributed work is expressed with
 
 ## Root API contract
 
-All five facades share one lifecycle:
+All six facades share one lifecycle:
 
 1. `give(...)` stores caller-owned inputs/outputs and parameters by reference
    (no tensor copies);
@@ -57,7 +58,10 @@ between `init()` and `end()`.
 - `pyqcu.matvec`: full Wilson-Clover dslash;
   `pyqcu.laplace_matvec`: 3D gauge-covariant Laplacian;
   `pyqcu.laplace_eigen`: multi-batch Laplacian eigenpairs;
-  `pyqcu.stout_smear`: multi-gauge stout smearing.
+  `pyqcu.stout_smear`: multi-gauge stout smearing;
+  `pyqcu.gauss_gauge`: deterministic multi-field Gaussian SU(3) gauge
+  generation on all three backends (parity-compressed internally on native
+  backends, canonical `[3,3,4,x,y,z,t]` outputs).
 - Root production helpers for rank decomposition, format conversion, source
   construction, contractions and HDF5/LIME/NPY output.
 
@@ -83,7 +87,9 @@ before comparing runs.
 
 ## Documentation map
 
-- Quick Start — install and one production `pyqcu.mrhs` solve.
+- Quick Start — install and one complete production `pyqcu.mrhs` solve
+  (preset parameters at the top, gauge from `pyqcu.gauss_gauge` and always
+  smeared by `pyqcu.stout_smear`).
 - Core Features — `cuda-qcu` / `kupl-qcu` production facades and recipes.
 - Auxiliary Features — root production helpers, portable validation and
   diagnostic commands.

@@ -64,6 +64,7 @@ PYQCU_BUILD_BACKEND=cuda pip install pyqcu                        # KUPL + CUDA/
 | `pyqcu.laplace_matvec` | 三维规范协变 Laplacian，三端可选 |
 | `pyqcu.laplace_eigen` | 多 batch 三维 Laplacian 本征对，三端可选 |
 | `pyqcu.stout_smear` | 多规范场列表 stout 涂抹，三端可选 |
+| `pyqcu.gauss_gauge` / `pyqcu.GaussGauge` | 确定性多场 Gaussian SU(3) 规范场生成，三端可选（原生后端内部奇偶压缩，返回规范 `[3,3,4,x,y,z,t]` 完整布局） |
 
 87 个根生产辅助函数（`pyqcu.get_*` / `pyqcu.save_*`）覆盖 LIME/QDP/PyQUDA/
 HDF5/NPY 读写、奇偶与布局互转、local/global gather、rank 几何、源构造、空间
@@ -75,14 +76,34 @@ import math
 
 import pyqcu
 import pyqcu.cann as torch
-from pyqcu import lattice
 
 lat = (4, 4, 4, 8)
 mass, csw = 0.05, 1.160920226
 device = torch.device("cpu")
 dtype = torch.complex64
-U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
-lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+raw = [torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)]
+gauge_facade = pyqcu.gauss_gauge().give(
+    local_gauge_out_list_in_CCDxyzt=raw,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    gauss_gauge_batch=1, backend="torch", seed=7, sigma=0.1,
+    dtype=dtype, device=device,
+)
+gauge_facade.init()
+gauge_facade.run()
+gauge_facade.end()
+smeared = [torch.zeros_like(raw[0])]
+smear_facade = pyqcu.stout_smear().give(
+    local_gauge_out_list_in_CCDxyzt=smeared,
+    local_gauge_in_list_in_CCDxyzt=raw,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    stout_smear_batch=1, backend="torch",
+    nstep=1, rho=0.125, dir_ignore=4,
+)
+smear_facade.init()
+smear_facade.run()
+smear_facade.end()
+U = smeared[0]
+torch.manual_seed(7)
 b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
 x = [torch.zeros_like(b)]
 solver = pyqcu.mrhs().give(
@@ -165,8 +186,8 @@ mpirun -np 4 python docs/zh/guide/production.py \
 源码 checkout 中的生产驱动是 `pyqcu/testing/simple/mpi/worker.py`，它额外
 提供 LIME 输入、原生多级 cache 构建/复用与完整 JSON 台账。Python 内嵌调用应
 使用根快捷入口 `pyqcu.mrhs`、`pyqcu.matvec`、`pyqcu.laplace_matvec`、
-`pyqcu.laplace_eigen`、`pyqcu.stout_smear` 以及 `pyqcu.get_*` / `pyqcu.save_*`
-辅助函数，示例见快速开始、核心功能与辅助功能页。
+`pyqcu.laplace_eigen`、`pyqcu.stout_smear`、`pyqcu.gauss_gauge` 以及
+`pyqcu.get_*` / `pyqcu.save_*` 辅助函数，示例见快速开始、核心功能与辅助功能页。
 
 ## 自动调优求解器配置
 

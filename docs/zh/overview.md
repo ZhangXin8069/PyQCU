@@ -1,11 +1,11 @@
 # 概括
 
-本文档描述 PyQCU 0.5.0。PyQCU 在四维格点上提供格点 QCD Dirac 算子与求解器。对外公开的 Python 用户端口
+本文档描述 PyQCU 0.5.1。PyQCU 在四维格点上提供格点 QCD Dirac 算子与求解器。对外公开的 Python 用户端口
 只有直接导出在 `pyqcu` 根上的快捷入口：
 
-- 五个四段式生产门面：`pyqcu.mrhs`（`dirac_mrhs`）、`pyqcu.matvec`
+- 六个四段式生产门面：`pyqcu.mrhs`（`dirac_mrhs`）、`pyqcu.matvec`
   （`dirac_matvec`）、`pyqcu.laplace_matvec`、`pyqcu.laplace_eigen`、
-  `pyqcu.stout_smear`；
+  `pyqcu.stout_smear`、`pyqcu.gauss_gauge`（`GaussGauge`）；
 - 根生产辅助函数：`pyqcu.get_*` 与 `pyqcu.save_*`，覆盖布局转换、
   LIME/HDF5/NPY 读写、源构造、边界相位、自旋基、本征列表、perambulator 与
   propagator。
@@ -27,7 +27,7 @@ MPI rank 与一张设备；分布式并行通过 `grid_size` 与进程间 MPI �
 
 ## 根 API 契约
 
-五个门面共享同一生命周期：
+六个门面共享同一生命周期：
 
 1. `give(...)` 按引用保存调用方拥有的输入/输出张量与参数（不复制张量）；
 2. `init()` 打开原生层级/会话；
@@ -48,7 +48,9 @@ MPI rank 与一张设备；分布式并行通过 `grid_size` 与进程间 MPI �
   在 `cuda-qcu` 与 `kupl-qcu` 上可用。
 - `pyqcu.matvec`：完整 Wilson-Clover dslash；`pyqcu.laplace_matvec`：三维
   规范协变 Laplacian；`pyqcu.laplace_eigen`：多批 Laplacian 本征对；
-  `pyqcu.stout_smear`：多规范场 stout smearing。
+  `pyqcu.stout_smear`：多规范场 stout smearing；`pyqcu.gauss_gauge`：三端
+  确定性多场 Gaussian SU(3) 规范场生成（原生后端内部奇偶压缩，输出规范
+  `[3,3,4,x,y,z,t]` 完整布局）。
 - 根生产辅助函数负责 rank 分块、格式转换、源构造、收缩计算以及
   HDF5/LIME/NPY 输出。
 

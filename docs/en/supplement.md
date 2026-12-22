@@ -57,6 +57,10 @@ documented on the previous pages.
 
 ## Release and development notes
 
+- Version 0.5.1 adds the root `pyqcu.gauss_gauge` facade on all three
+  backends, rewrites the documentation examples as complete runnable scripts
+  with top-level presets and mandatory `pyqcu.stout_smear`, and archives the
+  12 multi-rank L8/L24 `refer/runs/` reference scripts.
 - Version 0.4.0 introduced fused multi-RHS kernels and the C++ levels=3
   tagged Galerkin transition builder; 0.4.1 fixed the NVIDIA CUDA build by
   restricting the DTK/AMDGPU float-rounding inline asm to AMDGPU targets and

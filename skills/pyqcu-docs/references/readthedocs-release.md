@@ -133,9 +133,14 @@ python -m pyqcu.testing.docs_examples --keep-going
 
   规则：每个 python 围栏块要么含 `assert `，要么标 `# docs-skip` / `# pseudo-code`。
   同一页的块共享命名空间并按页内顺序执行（前面的 `U`/`src`/`kappa` 供后面的块使用，
-  重命名会连带打断后续块）。0.3.1 根示例改写后的基线：
-  **8 ok / 12 skipped / 0 failed**（en+zh 共 20 个 python 块；旧 0.4.1 页面为
-  54 ok / 6 skipped / 0 failed）。
+  重命名会连带打断后续块）。当前基线：
+  **20 ok / 0 skipped / 0 failed**（en+zh 共 20 个 python 块，每侧 10 ok；
+  0.4.1 页面旧基线为 54 ok / 6 skipped / 0 failed）。
+- 功能示例约定（2026-12-22）：示例必须是可直接复制运行的完整脚本，开头集中预设
+  `backend`/`device`/`dtype`/`lat_size`/`grid_size`/`seed`/`sigma`/`stout_*`/solver
+  等可调参数；规范场除 `gauge_source="lime"/"hdf5"` 的导入分支外一律由
+  `pyqcu.gauss_gauge` 生成，随后所有规范场统一经过 `pyqcu.stout_smear` 得到最终
+  `gauge`，再传给 `pyqcu.mrhs`/`pyqcu.matvec`/`pyqcu.laplace_*`。
 - 两个容易踩的匹配细节：块必须写成行首的 python 围栏（带 info-string 后缀或缩进就
   不会被收集）；未闭合围栏会让正则吞掉后续内容。`install.md` 的 bash 块与 `core.md` 的 `# docs-skip` 原生示例不会在无原生库
   环境执行，命令与路径需要人工复核。

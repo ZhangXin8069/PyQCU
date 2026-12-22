@@ -2,8 +2,9 @@
 """Complete root-shortcut production facades example.
 
 Demonstrates the four-stage ``give -> init -> run -> end`` lifecycle of all
-five root shortcuts on a small CPU lattice:
+six root shortcuts on a small CPU lattice:
 
+* ``pyqcu.gauss_gauge``
 * ``pyqcu.stout_smear``
 * ``pyqcu.matvec``
 * ``pyqcu.laplace_matvec``
@@ -45,8 +46,17 @@ def main(argv=None) -> int:
         device = torch.device("cpu")
     dtype = torch.complex64
 
-    gauge = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
-    lattice.generate_gauge_field(gauge, sigma=0.1, seed=7, verbose=False)
+    raw_out = [torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)]
+    report = {"lat": list(lat), "backend": backend, "checks": {}}
+    gauge_facade = pyqcu.gauss_gauge().give(
+        local_gauge_out_list_in_CCDxyzt=raw_out,
+        whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+        gauss_gauge_batch=1, backend=backend, seed=7, sigma=0.1,
+        dtype=dtype, device=device)
+    gauge_facade.init(); gauge_facade.run()
+    report["checks"]["gauss_gauge"] = gauge_facade.last_report
+    gauge_facade.end()
+    gauge = raw_out[0]
     rng = np.random.default_rng(11)
     raw = torch.torch
     fermions = [
@@ -56,7 +66,6 @@ def main(argv=None) -> int:
         ).to(device).contiguous()
         for _ in range(2)
     ]
-    report = {"lat": list(lat), "backend": backend, "checks": {}}
 
     smeared = [torch.zeros_like(gauge)]
     smear = pyqcu.stout_smear().give(
