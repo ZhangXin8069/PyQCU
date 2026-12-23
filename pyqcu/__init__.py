@@ -24,7 +24,7 @@ libraries reported by ``python -m pyqcu --json``.  See ``docs/en/quickstart.md``
 for a runnable first solve.
 """
 
-__version__ = "0.5.2"
+__version__ = "0.5.3"
 
 # Lazy top-level production facade: importing ``pyqcu`` alone stays light
 # (``python -m pyqcu --json`` and ``pyqcu.test --list`` do not pull Torch or

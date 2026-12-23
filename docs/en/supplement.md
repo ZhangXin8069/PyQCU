@@ -57,6 +57,13 @@ documented on the previous pages.
 
 ## Release and development notes
 
+- Version 0.5.3 completes the T1-T8 production measurement phase: adds MRHS
+  batch/tail handling and deeper Legacy-MG (`levels=2..4`) support and setup
+  optimizations across CUDA/KUPL/Torch, adds `--skip-postprocess` and
+  `--source-count` temporary-compromise paths for the L48 matrix, and ships
+  the 54-cell final measurements workbook
+  (`docs/PyQCU_final_measurements_20261223.xlsx`) with L48 rows marked
+  temporary compromise; T6 levels-trend remains an open item.
 - Version 0.5.2 fixes installed-package native library resolution: bundled
   KUPL/CUDA libraries take precedence over ambient `libqcu.so` libraries and
   environment overrides, the CUDA bridge links its companion with

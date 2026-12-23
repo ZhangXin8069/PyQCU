@@ -1,6 +1,6 @@
 # Overview
 
-This documentation describes PyQCU 0.5.2. PyQCU provides lattice-QCD Dirac operators and solvers for four-dimensional
+This documentation describes PyQCU 0.5.3. PyQCU provides lattice-QCD Dirac operators and solvers for four-dimensional
 gauge fields. The public Python port is the set of **root shortcuts** exported
 directly on `pyqcu`:
 

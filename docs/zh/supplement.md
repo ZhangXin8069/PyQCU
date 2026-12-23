@@ -48,6 +48,11 @@
 
 ## 发布与开发说明
 
+- 0.5.3 完成 T1-T8 生产实测收尾阶段：补齐 CUDA/KUPL/Torch MRHS 批量与尾批
+  语义、Legacy-MG `levels=2..4` 与 setup 优化，为 L48 矩阵加入
+  `--skip-postprocess`/`--source-count` 暂时妥协路径，并发布 54 单元最终实测
+  工作簿 `docs/PyQCU_final_measurements_20261223.xlsx`（L48 行标记 temporary
+  compromise）；T6 levels 趋势保留为待解决问题。
 - 0.5.2 修复 pip 安装态原生库解析：包内 KUPL/CUDA 库优先于环境中的其他
   `libqcu.so` 与覆盖变量，CUDA 桥以 `DT_RPATH` 加载伴随库，`pyqcu --selftest`
   在实际映射外来 `libqcu.so` 时 fail-closed；同时 `refer/runs/` 示例按
