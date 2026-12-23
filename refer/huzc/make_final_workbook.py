@@ -114,6 +114,15 @@ def _source_count(run: dict):
     return int(value) if value is not None else None
 
 
+def _qcu_choice(runs: list[dict]) -> dict:
+    """Pick QCU representative: highest source_count, then minimum solve_s."""
+    return max(runs, key=lambda r: (
+        _source_count(r) or 0,
+        -(_stage_summary(r).get("solve") or float("inf")),
+        r.get("batch") or 0,
+        1 if r.get("skip_postprocess") else 0))
+
+
 def _alignment_note(run: dict) -> str:
     if str(run.get("lattice")) == "L48":
         return (f"L48 temporary compromise: {_source_count(run)} sources, "
@@ -146,10 +155,11 @@ def main() -> int:
         ["Backends", "quda (full tuning), qcu (current build; see lib sha)"],
         ["Sources", "wall, point (huzc 12SC), laplace-eigen (sush 3 eigen x 4 spin = 12)"],
         ["Lattices", "L24 2r grid 1 1 1 2; L32 4r grid 1 1 1 4; L48 8r grid 2 1 1 4"],
-        ["QCU batches", "L24/L32: mrhs_batch in {1, 4, 8, 12}; L48: temporary compromise (fewer sources and/or --skip-postprocess) recorded per row; QUDA uses recorded mrhs"],
+        ["QCU batches", "L24/L32: mrhs_batch in {1, 4, 8, 12}; L48: temporary compromise (fewer sources and/or --skip-postprocess) recorded per row; QUDA uses recorded mrhs. QCU representative picks highest source_count then minimum solve_s (best measured batch); all batches remain in 03_Details and 12_Chart_Data Table C"],
         ["L48 temporary compromise", "Per user decision 2026-12-23: L48 uses fewer source groups and skips propagator postprocessing (--skip-postprocess); batch/source_count and OOM evidence are recorded explicitly, not treated as full 12-source production cells"],
         ["Source-count alignment", "L24/L32 full protocol = 12 sources on both backends. L48 temporary compromise: QCU all cells 4 sources (huzc source_count=4; sush 1 task=4 spin fields); QUDA point/wall/mixed=4, laplace-eigen default_mg=2, best_mg=1. Summary/Details/Iterations/Memory are raw per-run inventory with explicit source_count; 13_QUDA_QCU_Ratio computes ratios ONLY when qcu_sources == quda_sources (mismatched rows marked UNALIGNED with blank ratio); Dashboard/Chart_Data split full-protocol (12-source) and L48-compromise charts; QCU batch-trend chart excludes L48"],
         ["QUDA MG vs mixed caveat", "QUDA huzc MG rows use --mrhs 1 (sequential RHS) while mixed_bicgstab rows use --mrhs 6 (batched; effective min(6,sources)); QUDA sush laplace-eigen MG uses 2-level reference MG (nvec=6, nu_post=8 or 16) and mixed_bicgstab has no MG preconditioner. These configurations differ in batching and solver; mixed_bicgstab being faster than MG here is NOT an algorithmic ranking and must not be quoted as QUDA MG best performance"],
+        ["QCU vs QUDA mixed_bicgstab", "L24/L32 source_count=12, gauge/LIME+stout, mass/csw, boundary, tolerance and c128 true-residual gate are aligned (CPU solutions PASS); batching/precision implementation are not identical: QCU best batch=4 fused G40 c64-Krylov+c128-reliable-residual, QUDA --mrhs 6 single-precision sloppy matvec. With QCU best batch4 the per-source gap is ~1.2-1.8x (not the ~2.3-3.8x produced by the earlier max-batch=12 selection; L32 mixed batch12=162.26s vs batch4=77.50s). L48 huzc mixed QCU batch1 is sequential single_source_fallback (source_count=4) while QUDA solves 4 RHS in one --mrhs 6 call; L48 mixed timings are therefore not batch-aligned either."],
         ["Per-source average", "solve_s_per_source = solve_s / source_count is listed in 02_Summary_Matrix, 03_Details, 05_Iterations_Residual, 13_QUDA_QCU_Ratio and 12_Chart_Data. setup_s and total_s are process-level and are NOT divided by source_count (MG setup is not proportional to sources)"],
         ["Fixed solver conditions", "c128, stout 1x0.125 dir_ignore=4, mass=-0.277, "
          "csw=1.160920226, tol=5e-9, acceptance=1e-8"],
@@ -177,11 +187,7 @@ def main() -> int:
                     chosen = None
                     if cell_runs:
                         if backend == "qcu":
-                            chosen = max(cell_runs,
-                                         key=lambda r: (
-                                             r.get("batch") or 0,
-                                             _source_count(r) or 0,
-                                             1 if r.get("skip_postprocess") else 0))
+                            chosen = _qcu_choice(cell_runs)
                         else:
                             chosen = cell_runs[0]
                     if chosen is None:
@@ -221,7 +227,7 @@ def main() -> int:
     ws = wb.create_sheet("02_Summary_Matrix")
     _sheet_style(ws, "54-cell summary matrix (raw inventory; alignment in columns)",
                  "One row per backend x source x lattice x solver cell; QCU "
-                 "representative batch is the largest measured batch (normally 12); "
+                 "representative QCU batch is the best measured batch (highest source_count then minimum solve_s); "
                  "source_count and alignment_note state whether the row belongs to "
                  "the full 12-source protocol or L48 temporary compromise; do not "
                  "compare solve/total across different source_count values.",
@@ -456,10 +462,7 @@ def main() -> int:
                 d = by_cell.get((lattice, "quda", source, solver), [])
                 if not q or not d:
                     continue
-                qc = max(q, key=lambda r: (
-                    r.get("batch") or 0,
-                    _source_count(r) or 0,
-                    1 if r.get("skip_postprocess") else 0))
+                qc = _qcu_choice(q)
                 qd = d[0]
                 qst = _stage_summary(qc)
                 dst = _stage_summary(qd)
@@ -585,10 +588,7 @@ def main() -> int:
 
     def _cell_choice(cell_runs, backend):
         if backend == "qcu":
-            return max(cell_runs, key=lambda r: (
-                r.get("batch") or 0,
-                _source_count(r) or 0,
-                1 if r.get("skip_postprocess") else 0))
+            return _qcu_choice(cell_runs)
         return cell_runs[0]
 
     def _cell_metrics(chosen):

@@ -144,8 +144,9 @@ def main() -> int:
                 return None
             if key[1] == "qcu":
                 return max(rows, key=lambda r: (
+                    r.get("source_count", r.get("compromise_source_count")) or 0,
+                    -(_stage_split(r)[1] or float("inf")),
                     r.get("batch") or 0,
-                    r.get("compromise_source_count") or 0,
                     1 if r.get("skip_postprocess") else 0))
             return rows[0]
 
