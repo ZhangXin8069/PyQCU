@@ -45,7 +45,8 @@ def main() -> int:
         "lattice", "backend", "source", "solver", "batch_or_mode", "log",
         "setup_s", "solve_s", "total_s", "iterations",
         "max_true_residual", "peak_used_MiB", "gate_events",
-        "setup_plus_solve_s", "residual_gate_formula", "compromise_marker"]
+        "setup_plus_solve_s", "residual_gate_formula", "compromise_marker",
+        "source_count", "alignment_note", "solve_s_per_source"]
     if headers[:len(expected_headers)] != expected_headers:
         failures.append(f"summary headers mismatch: {headers}")
     summary_rows = ws_sum.max_row - 4
@@ -57,12 +58,62 @@ def main() -> int:
         n = ws_sum.cell(row=r, column=14).value
         o = ws_sum.cell(row=r, column=15).value
         marker = ws_sum.cell(row=r, column=16).value
+        src_count = ws_sum.cell(row=r, column=17).value
+        alignment = ws_sum.cell(row=r, column=18).value
+        per_src = ws_sum.cell(row=r, column=19).value
         if isinstance(n, str) and n.startswith("="):
             formula_count += 1
         if isinstance(o, str) and o.startswith("=IF("):
             formula_count += 1
         if marker and "temporary compromise" in str(marker):
             compromise_rows += 1
+        mode = ws_sum.cell(row=r, column=5).value
+        if mode != "MISSING":
+            if not isinstance(src_count, (int, float)) or src_count <= 0:
+                failures.append(f"missing/invalid source_count at row {r}")
+            if not alignment:
+                failures.append(f"missing alignment_note at row {r}")
+            if not isinstance(per_src, (int, float)):
+                failures.append(f"missing solve_s_per_source at row {r}")
+    # Verify source-count alignment on the ratio sheet.
+    ws_ratio = wb["13_QUDA_QCU_Ratio"]
+    ratio_headers = [ws_ratio.cell(row=4, column=c).value
+                     for c in range(1, ws_ratio.max_column + 1)]
+    expected_ratio_headers = [
+        "lattice", "source", "solver", "qcu_log", "quda_log",
+        "qcu_source_count", "quda_source_count", "qcu_solve_s", "quda_solve_s",
+        "qcu_solve_s_per_source", "quda_solve_s_per_source",
+        "solve_ratio_qcu_over_quda", "qcu_total_s", "quda_total_s",
+        "total_ratio_qcu_over_quda", "qcu_setup_s", "quda_setup_s",
+        "comparison_group", "comparability_note"]
+    if ratio_headers[:len(expected_ratio_headers)] != expected_ratio_headers:
+        failures.append(f"ratio headers mismatch: {ratio_headers}")
+    aligned_full = aligned_comp = unaligned = 0
+    for r in range(5, ws_ratio.max_row + 1):
+        qs = ws_ratio.cell(row=r, column=6).value
+        ds = ws_ratio.cell(row=r, column=7).value
+        ratio = ws_ratio.cell(row=r, column=12).value
+        group = ws_ratio.cell(row=r, column=18).value
+        note = ws_ratio.cell(row=r, column=19).value
+        if group == "UNALIGNED":
+            unaligned += 1
+            if ratio is not None:
+                failures.append(f"unaligned ratio should be blank at row {r}")
+            if qs == ds:
+                failures.append(f"unaligned row has equal sources at row {r}")
+        else:
+            if qs is None or qs != ds:
+                failures.append(f"aligned row source mismatch at row {r}")
+            if ratio is None:
+                failures.append(f"aligned row missing ratio at row {r}")
+            if group.startswith("full"):
+                aligned_full += 1
+            else:
+                aligned_comp += 1
+            if note is None:
+                failures.append(f"aligned row missing note at row {r}")
+    if unaligned == 0:
+        failures.append("expected at least one UNALIGNED ratio row")
     dashboard = wb["01_Dashboard"]
     chart_count = len(dashboard._charts)
     if chart_count < 4:
@@ -149,6 +200,9 @@ def main() -> int:
         "summary_formula_cells": formula_count,
         "l48_compromise_marker_rows": compromise_rows,
         "dashboard_charts": chart_count,
+        "ratio_aligned_full": aligned_full,
+        "ratio_aligned_compromise": aligned_comp,
+        "ratio_unaligned": unaligned,
         "sample_cross_checks": sample_checks,
         "failures": failures,
     }

@@ -225,10 +225,17 @@ def _classify(path: Path, summary: dict | None = None) -> dict:
     summary = summary or {}
     source_count = summary.get("source_count", meta.get("source_count"))
     if source_count is None:
-        t_list = summary.get("t_list", meta.get("t_list")) or []
-        source_range = summary.get("source_range", meta.get("source_range")) or []
-        if t_list and source_range:
-            source_count = 4 * len(t_list) * len(source_range)
+        source_type = summary.get("source_type", meta.get("source_type"))
+        if source_type in ("point", "wall"):
+            # Legacy huzc drivers ran the fixed 12 spin*color source block
+            # without recording source_count in the timing summary.
+            source_count = 12
+        else:
+            t_list = summary.get("t_list", meta.get("t_list")) or []
+            source_range = summary.get("source_range",
+                                       meta.get("source_range")) or []
+            if t_list and source_range:
+                source_count = 4 * len(t_list) * len(source_range)
     skip_postprocess = summary.get("skip_postprocess",
                                    meta.get("skip_postprocess"))
     compromise = (lattice == "L48" and (
@@ -238,6 +245,8 @@ def _classify(path: Path, summary: dict | None = None) -> dict:
     return {"lattice": lattice, "backend": backend, "source": source,
             "solver": solver, "batch": batch,
             "compromise": bool(compromise),
+            "source_count": (int(source_count)
+                             if source_count is not None else None),
             "compromise_source_count": (int(source_count)
                                         if source_count is not None else None),
             "compromise_tag": compromise_tag,

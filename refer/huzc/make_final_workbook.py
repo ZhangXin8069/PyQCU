@@ -107,6 +107,21 @@ def _num_list(value) -> list:
     return []
 
 
+def _source_count(run: dict):
+    value = run.get("source_count")
+    if value is None:
+        value = run.get("compromise_source_count")
+    return int(value) if value is not None else None
+
+
+def _alignment_note(run: dict) -> str:
+    if str(run.get("lattice")) == "L48":
+        return (f"L48 temporary compromise: {_source_count(run)} sources, "
+                f"skip_postprocess={run.get('skip_postprocess')} — NOT "
+                "comparable with full 12-source cells")
+    return "full protocol: 12 sources"
+
+
 def main() -> int:
     runs = _load_summary()
     # Normalize and key by cell.
@@ -119,10 +134,12 @@ def main() -> int:
     ws = wb.active
     ws.title = "00_README"
     _sheet_style(ws, "PyQCU T7/T8 final measurements (2026-12-23)",
-                 "54-cell matrix: backend x source x lattice x solver group; "
-                 "all numbers parsed from raw logs in data/tmp/t7/logs by "
-                 "refer/huzc/collect_t7.py.  No estimates; missing cells are "
-                 "explicit gaps.")
+                 "54-cell raw inventory: backend x source x lattice x solver "
+                 "group; all numbers parsed from raw logs in data/tmp/t7/logs "
+                 "by refer/huzc/collect_t7.py. Comparisons are aligned by "
+                 "source_count: full-protocol L24/L32 (12 sources) and L48 "
+                 "temporary compromise (4/2/1 sources) are kept separate; no "
+                 "estimates; missing cells are explicit gaps.")
     lib_hashes = sorted({r.get("lib_cuda") for r in runs if r.get("lib_cuda")})
     readme_rows = [
         ["Matrix", "2 backends x 3 sources x 3 lattices x 3 solver groups = 54 cells"],
@@ -131,6 +148,9 @@ def main() -> int:
         ["Lattices", "L24 2r grid 1 1 1 2; L32 4r grid 1 1 1 4; L48 8r grid 2 1 1 4"],
         ["QCU batches", "L24/L32: mrhs_batch in {1, 4, 8, 12}; L48: temporary compromise (fewer sources and/or --skip-postprocess) recorded per row; QUDA uses recorded mrhs"],
         ["L48 temporary compromise", "Per user decision 2026-12-23: L48 uses fewer source groups and skips propagator postprocessing (--skip-postprocess); batch/source_count and OOM evidence are recorded explicitly, not treated as full 12-source production cells"],
+        ["Source-count alignment", "L24/L32 full protocol = 12 sources on both backends. L48 temporary compromise: QCU all cells 4 sources (huzc source_count=4; sush 1 task=4 spin fields); QUDA point/wall/mixed=4, laplace-eigen default_mg=2, best_mg=1. Summary/Details/Iterations/Memory are raw per-run inventory with explicit source_count; 13_QUDA_QCU_Ratio computes ratios ONLY when qcu_sources == quda_sources (mismatched rows marked UNALIGNED with blank ratio); Dashboard/Chart_Data split full-protocol (12-source) and L48-compromise charts; QCU batch-trend chart excludes L48"],
+        ["QUDA MG vs mixed caveat", "QUDA huzc MG rows use --mrhs 1 (sequential RHS) while mixed_bicgstab rows use --mrhs 6 (batched; effective min(6,sources)); QUDA sush laplace-eigen MG uses 2-level reference MG (nvec=6, nu_post=8 or 16) and mixed_bicgstab has no MG preconditioner. These configurations differ in batching and solver; mixed_bicgstab being faster than MG here is NOT an algorithmic ranking and must not be quoted as QUDA MG best performance"],
+        ["Per-source average", "solve_s_per_source = solve_s / source_count is listed in 02_Summary_Matrix, 03_Details, 05_Iterations_Residual, 13_QUDA_QCU_Ratio and 12_Chart_Data. setup_s and total_s are process-level and are NOT divided by source_count (MG setup is not proportional to sources)"],
         ["Fixed solver conditions", "c128, stout 1x0.125 dir_ignore=4, mass=-0.277, "
          "csw=1.160920226, tol=5e-9, acceptance=1e-8"],
         ["Library sha256", ", ".join(lib_hashes) if lib_hashes else "none"],
@@ -160,7 +180,7 @@ def main() -> int:
                             chosen = max(cell_runs,
                                          key=lambda r: (
                                              r.get("batch") or 0,
-                                             r.get("compromise_source_count") or 0,
+                                             _source_count(r) or 0,
                                              1 if r.get("skip_postprocess") else 0))
                         else:
                             chosen = cell_runs[0]
@@ -168,7 +188,7 @@ def main() -> int:
                         summary_rows.append([lattice, backend, source, solver,
                                              "MISSING", None, None, None, None,
                                              None, None, None, None,
-                                             "MISSING"])
+                                             "MISSING", None, "MISSING", None])
                         continue
                     st = _stage_summary(chosen)
                     its = _num_list(chosen.get("iterations"))
@@ -190,30 +210,41 @@ def main() -> int:
                         max_res, peak_mib,
                         ",".join(str(g) for g in gates) if gates else "0/not-logged",
                         ("temporary compromise: "
-                         f"source_count={chosen.get('compromise_source_count')}, "
+                         f"source_count={_source_count(chosen)}, "
                          f"skip_postprocess={chosen.get('skip_postprocess')}")
                         if chosen.get("compromise") else "full",
+                        _source_count(chosen),
+                        _alignment_note(chosen),
+                        (st["solve"] / _source_count(chosen)
+                         if _source_count(chosen) else None),
                     ])
     ws = wb.create_sheet("02_Summary_Matrix")
-    _sheet_style(ws, "54-cell summary matrix",
+    _sheet_style(ws, "54-cell summary matrix (raw inventory; alignment in columns)",
                  "One row per backend x source x lattice x solver cell; QCU "
                  "representative batch is the largest measured batch (normally 12); "
-                 "QCU b1/4/8/12 detail is in details/iterations sheets.",
-                 ncols=13)
+                 "source_count and alignment_note state whether the row belongs to "
+                 "the full 12-source protocol or L48 temporary compromise; do not "
+                 "compare solve/total across different source_count values.",
+                 ncols=18)
     headers = ["lattice", "backend", "source", "solver", "batch_or_mode",
                "log", "setup_s", "solve_s", "total_s", "iterations",
                "max_true_residual", "peak_used_MiB", "gate_events",
                "setup_plus_solve_s", "residual_gate_formula",
-               "compromise_marker"]
+               "compromise_marker", "source_count", "alignment_note",
+               "solve_s_per_source"]
     for idx, row in enumerate(summary_rows):
         row_no = 5 + idx
         compromise_marker = row.pop(13)
+        source_count = row.pop(13)
+        alignment_note = row.pop(13)
+        solve_per_source = row.pop(13)
         if row[8] is None:
             row.extend([None, None])
         else:
             row.extend([f"=G{row_no}+H{row_no}",
                         f'=IF(K{row_no}<=1E-8,"PASS","FAIL")'])
-        row.append(compromise_marker)
+        row.extend([compromise_marker, source_count, alignment_note,
+                    solve_per_source])
     end_row = _table(ws, headers, summary_rows)
 
     # Details all runs with stage breakdown columns.
@@ -246,9 +277,12 @@ def main() -> int:
             tune.get("best") if isinstance(tune, dict) else None,
             ",".join(str(g) for g in gate) if gate else None,
             ("temporary compromise: "
-             f"source_count={run.get('compromise_source_count')}, "
+             f"source_count={_source_count(run)}, "
              f"skip_postprocess={run.get('skip_postprocess')}")
             if run.get("compromise") else "full",
+            _source_count(run),
+            (st["solve"] / _source_count(run)
+             if _source_count(run) else None),
         ])
         for name, seconds in sorted(st["stages"].items()):
             stage_rows.append([run.get("lattice"), run.get("backend"),
@@ -257,12 +291,12 @@ def main() -> int:
     ws = wb.create_sheet("03_Details")
     _sheet_style(ws, "Per-run details", "All raw runs found in logs "
                  "(including QCU batches; L48 temporary-compromise rows marked).",
-                 ncols=22)
+                 ncols=24)
     _table(ws, ["lattice", "backend", "source", "solver", "batch", "kind",
                 "log", "job_id", "host", "lib_cuda", "setup_s", "solve_s",
                 "tune_s", "total_s", "iter_min", "iter_max", "max_true_residual",
                 "peak_used_MiB", "quda_device_MiB", "tune_winner", "gate_events",
-                "compromise_marker"],
+                "compromise_marker", "source_count", "solve_s_per_source"],
            detail_rows)
     ws = wb.create_sheet("04_Stage_Breakdown")
     _sheet_style(ws, "Stage breakdown", "Per-run stage timings parsed from logs.")
@@ -271,7 +305,7 @@ def main() -> int:
     ws = wb.create_sheet("05_Iterations_Residual")
     _sheet_style(ws, "Iterations and true residuals",
                  "Per-run iteration and independent residual ranges.",
-                 ncols=8)
+                 ncols=10)
     iter_rows = []
     for run in runs:
         its = _num_list(run.get("iterations"))
@@ -283,9 +317,13 @@ def main() -> int:
         iter_rows.append([run.get("lattice"), run.get("backend"),
                           run.get("source"), run.get("solver"),
                           run.get("batch"), min(its) if its else None,
-                          max(its) if its else None, max_res])
+                          max(its) if its else None, max_res,
+                          _source_count(run),
+                          (_stage_summary(run)["solve"] / _source_count(run)
+                           if _source_count(run) else None)])
     _table(ws, ["lattice", "backend", "source", "solver", "batch",
-                "iter_min", "iter_max", "max_true_residual"], iter_rows)
+                "iter_min", "iter_max", "max_true_residual", "source_count",
+                "solve_s_per_source"], iter_rows)
     ws = wb.create_sheet("06_Clean_Memory")
     _sheet_style(ws, "Clean peak device memory",
                  "Per-run clean peak = total - min_free (QCU) / QUDA reported "
@@ -298,10 +336,11 @@ def main() -> int:
                          (run.get("peak_used_bytes") or 0) / 2 ** 20
                          if run.get("peak_used_bytes") else None,
                          run.get("min_free"), run.get("min_free_stage"),
-                         run.get("device_memory_used_mib")])
+                         run.get("device_memory_used_mib"),
+                         _source_count(run)])
     _table(ws, ["lattice", "backend", "source", "solver", "batch", "job_id",
                 "host", "peak_used_MiB", "min_free_bytes", "min_free_stage",
-                "quda_device_MiB"], mem_rows)
+                "quda_device_MiB", "source_count"], mem_rows)
     # Config identity sheet
     ws = wb.create_sheet("08_Config_Identity")
     _sheet_style(ws, "Configuration identity", "Parsed driver summary fields.")
@@ -399,15 +438,17 @@ def main() -> int:
         except Exception:
             pass
     _table(ws, ["#", "note"], notes)
-    # QUDA/QCU ratio sheet built from the same parsed cell summaries.
+    # QUDA/QCU ratio sheet: compute ratios only for source-count-aligned pairs.
     ws_ratio = wb.create_sheet("13_QUDA_QCU_Ratio")
-    _sheet_style(ws_ratio, "QUDA vs QCU ratios",
-                 "Per-cell solve/total/setup ratios computed from parsed "
-                 "summary rows (QCU representative prefers highest batch then "
-                 "compromise source_count).  L48 rows are temporary compromise "
-                 "and not directly comparable to full 12-source cells.",
-                 ncols=14)
-    ratio_rows = []
+    _sheet_style(
+        ws_ratio, "QUDA vs QCU aligned ratios",
+        "Ratios are computed ONLY when QCU and QUDA solve the same number of "
+        "sources and belong to the same protocol group (full 12-source or L48 "
+        "temporary compromise). Mismatched source counts (L48 laplace-eigen "
+        "default/best) are marked UNALIGNED with blank ratios. Tables also list "
+        "average solve seconds per single source.", ncols=19)
+    ratio_full, ratio_comp, ratio_unaligned = [], [], []
+    ratio_summary = {"full": 0, "compromise": 0, "unaligned": 0}
     for lattice in LATTICES:
         for source in SOURCES:
             for solver in SOLVERS:
@@ -417,48 +458,99 @@ def main() -> int:
                     continue
                 qc = max(q, key=lambda r: (
                     r.get("batch") or 0,
-                    r.get("compromise_source_count") or 0,
+                    _source_count(r) or 0,
                     1 if r.get("skip_postprocess") else 0))
                 qd = d[0]
                 qst = _stage_summary(qc)
                 dst = _stage_summary(qd)
-                solve_ratio = (qst["solve"] / dst["solve"]
-                               if dst["solve"] else None)
-                total_ratio = (qst["total"] / dst["total"]
-                               if dst["total"] else None)
-                note = ("temporary compromise"
-                        if qc.get("compromise") or qd.get("compromise")
-                        else "full protocol")
-                ratio_rows.append([
+                qs = _source_count(qc)
+                ds = _source_count(qd)
+                qcomp = bool(qc.get("compromise"))
+                dcomp = bool(qd.get("compromise"))
+                aligned = (qs is not None and qs == ds and qcomp == dcomp)
+                q_per = (qst["solve"] / qs) if qs else None
+                d_per = (dst["solve"] / ds) if ds else None
+                if aligned:
+                    solve_ratio = (qst["solve"] / dst["solve"]
+                                   if dst["solve"] else None)
+                    total_ratio = (qst["total"] / dst["total"]
+                                   if dst["total"] else None)
+                    if qcomp:
+                        group = "L48 temporary compromise (aligned within compromise)"
+                        note = (f"aligned source_count={qs} within temporary "
+                                "compromise; NOT comparable with full 12-source protocol")
+                        ratio_comp.append(None)  # placeholder for counting
+                    else:
+                        group = "full protocol (12 sources)"
+                        note = f"aligned source_count={qs} full protocol"
+                        ratio_full.append(None)
+                else:
+                    solve_ratio = None
+                    total_ratio = None
+                    group = "UNALIGNED"
+                    note = (f"UNALIGNED: qcu sources={qs} vs quda sources={ds}; "
+                            "solve/total ratio not computed")
+                    ratio_unaligned.append(None)
+                row = [
                     lattice, source, solver, qc.get("log"), qd.get("log"),
-                    qst["solve"], dst["solve"], solve_ratio,
-                    qst["total"], dst["total"], total_ratio,
-                    qst["setup"], dst["setup"], note,
-                ])
-    _table(ws_ratio, ["lattice", "source", "solver", "qcu_log", "quda_log",
-                      "qcu_solve_s", "quda_solve_s", "solve_ratio_qcu_over_quda",
-                      "qcu_total_s", "quda_total_s",
-                      "total_ratio_qcu_over_quda", "qcu_setup_s", "quda_setup_s",
-                      "comparability_note"], ratio_rows)
-    if ratio_rows:
+                    qs, ds, qst["solve"], dst["solve"], q_per, d_per,
+                    solve_ratio, qst["total"], dst["total"], total_ratio,
+                    qst["setup"], dst["setup"], group, note,
+                ]
+                if aligned and qcomp:
+                    ratio_comp[-1] = row
+                elif aligned:
+                    ratio_full[-1] = row
+                else:
+                    ratio_unaligned[-1] = row
+    ratio_rows = ratio_full + ratio_comp + ratio_unaligned
+    ratio_summary = {"full": len(ratio_full), "compromise": len(ratio_comp),
+                     "unaligned": len(ratio_unaligned)}
+    _table(ws_ratio, [
+        "lattice", "source", "solver", "qcu_log", "quda_log",
+        "qcu_source_count", "quda_source_count", "qcu_solve_s", "quda_solve_s",
+        "qcu_solve_s_per_source", "quda_solve_s_per_source",
+        "solve_ratio_qcu_over_quda", "qcu_total_s", "quda_total_s",
+        "total_ratio_qcu_over_quda", "qcu_setup_s", "quda_setup_s",
+        "comparison_group", "comparability_note"], ratio_rows)
+    full_n = len(ratio_full)
+    comp_n = len(ratio_comp)
+    if full_n:
         rc = BarChart()
-        rc.title = "QCU / QUDA solve-time ratio (lower is faster)"
-        rc.y_axis.title = "ratio"
-        data_ref = Reference(ws_ratio, min_col=8, min_row=4,
-                             max_row=4 + len(ratio_rows))
-        cats = Reference(ws_ratio, min_col=1, min_row=5,
-                         max_row=4 + len(ratio_rows))
+        rc.title = "Full protocol (12 sources) aligned QCU/QUDA solve ratio"
+        rc.y_axis.title = "QCU / QUDA"
+        data_ref = Reference(ws_ratio, min_col=12, min_row=4,
+                             max_row=4 + full_n)
+        cats = Reference(ws_ratio, min_col=1, min_row=5, max_row=4 + full_n)
         rc.add_data(data_ref, titles_from_data=True)
         rc.set_categories(cats)
         rc.width = 24
         rc.height = 10
         ws_ratio.add_chart(rc, "P4")
-    # Dashboard with KPIs and multiple charts referenced from 12_Chart_Data.
+    if comp_n:
+        rc2 = BarChart()
+        rc2.title = "L48 compromise aligned QCU/QUDA solve ratio (same source count)"
+        rc2.y_axis.title = "QCU / QUDA"
+        start_row = 5 + full_n
+        end_row = 4 + full_n + comp_n
+        data_ref = Reference(ws_ratio, min_col=12, min_row=4 + full_n,
+                             max_row=end_row)
+        cats = Reference(ws_ratio, min_col=1, min_row=start_row,
+                         max_row=end_row)
+        rc2.add_data(data_ref, titles_from_data=True)
+        rc2.set_categories(cats)
+        rc2.width = 24
+        rc2.height = 10
+        ws_ratio.add_chart(rc2, "P30")
+
+    # Dashboard with KPIs and protocol-split charts referenced from 12_Chart_Data.
     ws = wb.create_sheet("01_Dashboard")
-    _sheet_style(ws, "T7/T8 Dashboard",
-                 "KPI and charts for total/solve, peak memory, true residual, "
-                 "and QCU batch trend; values come from 12_Chart_Data which is "
-                 "built from raw logs only.", ncols=10)
+    _sheet_style(ws, "T7/T8 Dashboard (protocol-split, source-count aligned)",
+                 "KPI and charts for total/solve/per-source-solve, peak memory, "
+                 "true residual, and QCU batch trend. Full-protocol (12-source "
+                 "L24/L32) and L48 temporary-compromise (4/2/1 sources) are in "
+                 "separate tables/charts; values come from 12_Chart_Data built "
+                 "from raw logs only.", ncols=10)
     cell_present = sum(1 for k, v in by_cell.items() if v)
     _table(ws, ["KPI", "Value"], [
         ["Runs collected", len(runs)],
@@ -476,16 +568,64 @@ def main() -> int:
                     if isinstance(g, (int, float))))],
         ["Temporary-compromise runs",
          sum(1 for r in runs if r.get("compromise"))],
+        ["Full-protocol aligned QCU/QUDA pairs",
+         ratio_summary["full"]],
+        ["L48 compromise aligned QCU/QUDA pairs",
+         ratio_summary["compromise"]],
+        ["Source-count-UNALIGNED pairs (ratio withheld)",
+         ratio_summary["unaligned"]],
     ])
     ws_chart = wb.create_sheet("12_Chart_Data")
-    _sheet_style(ws_chart, "Chart data",
-                 "Table A: one row per recorded summary cell; Table B: QCU "
-                 "batch trend rows.  Both are derived by the generator from "
-                 "data/tmp/t7/summary.json.")
-    chart_headers = ["cell", "lattice", "backend", "source", "solver",
-                     "setup_s", "solve_s", "total_s", "iter_min", "iter_max",
-                     "max_true_residual", "peak_MiB"]
-    chart_rows = []
+    _sheet_style(ws_chart, "Chart data (split by protocol group)",
+                 "Table A: full-protocol L24/L32 cells (12 sources each); "
+                 "Table B: L48 temporary-compromise cells with explicit "
+                 "source_count and per-source solve; Table C: QCU batch trend "
+                 "for full-protocol L24/L32 only. No chart mixes different "
+                 "source counts in one comparison.")
+
+    def _cell_choice(cell_runs, backend):
+        if backend == "qcu":
+            return max(cell_runs, key=lambda r: (
+                r.get("batch") or 0,
+                _source_count(r) or 0,
+                1 if r.get("skip_postprocess") else 0))
+        return cell_runs[0]
+
+    def _cell_metrics(chosen):
+        st = _stage_summary(chosen)
+        its = _num_list(chosen.get("iterations"))
+        try:
+            max_res = max(float(v) for v in
+                          _num_list(chosen.get("relative_residual"))
+                          if v is not None)
+        except Exception:
+            max_res = chosen.get("max_true_residual")
+        peak = chosen.get("peak_used_bytes")
+        sc = _source_count(chosen)
+        return st, its, max_res, peak, sc, (st["solve"] / sc if sc else None)
+
+    def _write_block(sheet, headers, rows, header_row):
+        for col, name in enumerate(headers, 1):
+            cell = sheet.cell(row=header_row, column=col, value=name)
+            cell.font = Font(bold=True, color=WHITE)
+            cell.fill = PatternFill("solid", fgColor=BLUE)
+            cell.border = BORDER
+        for r_i, row in enumerate(rows, header_row + 1):
+            for c_i, value in enumerate(row, 1):
+                cell = sheet.cell(row=r_i, column=c_i, value=value)
+                cell.border = BORDER
+        return header_row + len(rows)
+
+    full_chart_headers = [
+        "cell", "lattice", "backend", "source", "solver", "setup_s",
+        "solve_s", "total_s", "solve_s_per_source", "iter_min", "iter_max",
+        "max_true_residual", "peak_MiB"]
+    full_chart_rows = []
+    l48_headers = [
+        "cell", "lattice", "backend", "source", "solver", "source_count",
+        "setup_s", "solve_s", "solve_s_per_source", "total_s",
+        "max_true_residual", "peak_MiB"]
+    l48_rows = []
     for lattice in LATTICES:
         for backend in BACKENDS:
             for source in SOURCES:
@@ -493,104 +633,129 @@ def main() -> int:
                     cell_runs = by_cell.get((lattice, backend, source, solver), [])
                     if not cell_runs:
                         continue
-                    chosen = (max(cell_runs,
-                                  key=lambda r: (
-                                      r.get("batch") or 0,
-                                      r.get("compromise_source_count") or 0,
-                                      1 if r.get("skip_postprocess") else 0))
-                              if backend == "qcu" else cell_runs[0])
-                    st = _stage_summary(chosen)
-                    its = _num_list(chosen.get("iterations"))
-                    try:
-                        max_res = max(float(v) for v in
-                                      _num_list(chosen.get("relative_residual"))
-                                      if v is not None)
-                    except Exception:
-                        max_res = chosen.get("max_true_residual")
-                    peak = chosen.get("peak_used_bytes")
-                    chart_rows.append([
-                        f"{lattice}_{backend}_{source}_{solver}",
-                        lattice, backend, source, solver, st["setup"],
-                        st["solve"], st["total"],
-                        min(its) if its else None,
-                        max(its) if its else None,
-                        max_res, (peak / 2 ** 20) if peak else None,
-                    ])
-    end_a = _table(ws_chart, chart_headers, chart_rows)
-    # Table B: QCU batch trend rows.
-    b_header_row = end_a + 2
-    for col, name in enumerate(["cell_batch", "cell", "batch", "solve_s",
-                                "total_s", "peak_MiB"], 1):
-        cell = ws_chart.cell(row=b_header_row, column=col, value=name)
-        cell.font = Font(bold=True, color=WHITE)
-        cell.fill = PatternFill("solid", fgColor=BLUE)
-        cell.border = BORDER
+                    chosen = _cell_choice(cell_runs, backend)
+                    st, its, max_res, peak, sc, per_src = _cell_metrics(chosen)
+                    label = f"{lattice}_{backend}_{source}_{solver}"
+                    if lattice == "L48":
+                        l48_rows.append([
+                            label, lattice, backend, source, solver, sc,
+                            st["setup"], st["solve"], per_src, st["total"],
+                            max_res, (peak / 2 ** 20) if peak else None])
+                    else:
+                        full_chart_rows.append([
+                            label, lattice, backend, source, solver,
+                            st["setup"], st["solve"], st["total"], per_src,
+                            min(its) if its else None,
+                            max(its) if its else None, max_res,
+                            (peak / 2 ** 20) if peak else None])
+    end_a = _write_block(ws_chart, full_chart_headers, full_chart_rows, 4)
+    l48_header_row = end_a + 2
+    end_b = _write_block(ws_chart, l48_headers, l48_rows, l48_header_row)
+    batch_header_row = end_b + 2
+    batch_headers = [
+        "cell_batch", "cell", "batch", "source_count", "solve_s",
+        "solve_s_per_source", "total_s", "peak_MiB"]
     batch_rows = []
     for run in sorted(runs, key=lambda r: (str(r.get("lattice")),
                                            str(r.get("source")),
                                            str(r.get("solver")),
                                            r.get("batch") or 0)):
-        if run.get("backend") != "qcu":
+        if run.get("backend") != "qcu" or str(run.get("lattice")) == "L48":
             continue
         st = _stage_summary(run)
+        sc = _source_count(run)
         label = (f"{run.get('lattice')}_{run.get('source')}_"
                  f"{run.get('solver')}")
         peak = run.get("peak_used_bytes")
         batch_rows.append([
-            f"{label}_b{run.get('batch')}", label, run.get("batch"),
-            st["solve"], st["total"],
+            f"{label}_b{run.get('batch')}", label, run.get("batch"), sc,
+            st["solve"], (st["solve"] / sc if sc else None), st["total"],
             (peak / 2 ** 20) if peak else None,
         ])
-    for r_i, row in enumerate(batch_rows, b_header_row + 1):
-        for c_i, value in enumerate(row, 1):
-            cell = ws_chart.cell(row=r_i, column=c_i, value=value)
-            cell.border = BORDER
-    # Charts on Dashboard.
-    if chart_rows:
-        n = len(chart_rows)
+    _write_block(ws_chart, batch_headers, batch_rows, batch_header_row)
+    # Charts on Dashboard: full-protocol and L48-compromise are separate.
+    if full_chart_rows:
+        n = len(full_chart_rows)
+        last = 4 + n
         chart1 = BarChart()
-        chart1.title = "Queried cells: setup / solve / total seconds"
+        chart1.title = "Full protocol (12 sources): setup / solve / total / solve per source seconds"
         chart1.y_axis.title = "seconds"
-        data_ref = Reference(ws_chart, min_col=6, max_col=8, min_row=4,
-                             max_row=4 + n)
-        cats = Reference(ws_chart, min_col=1, min_row=5, max_row=4 + n)
+        data_ref = Reference(ws_chart, min_col=6, max_col=9, min_row=4,
+                             max_row=last)
+        cats = Reference(ws_chart, min_col=1, min_row=5, max_row=last)
         chart1.add_data(data_ref, titles_from_data=True)
         chart1.set_categories(cats)
         chart1.width = 28
         chart1.height = 10
         ws.add_chart(chart1, "D4")
         chart2 = BarChart()
-        chart2.title = "Clean peak device memory (MiB)"
+        chart2.title = "Full protocol (12 sources): clean peak device memory (MiB)"
         chart2.y_axis.title = "MiB"
-        data_ref = Reference(ws_chart, min_col=12, min_row=4, max_row=4 + n)
+        data_ref = Reference(ws_chart, min_col=13, min_row=4, max_row=last)
         chart2.add_data(data_ref, titles_from_data=True)
         chart2.set_categories(cats)
         chart2.width = 28
         chart2.height = 10
         ws.add_chart(chart2, "D24")
         chart3 = BarChart()
-        chart3.title = "Max independent true residual"
+        chart3.title = "Full protocol (12 sources): max independent true residual"
         chart3.y_axis.title = "relative residual"
-        data_ref = Reference(ws_chart, min_col=11, min_row=4, max_row=4 + n)
+        data_ref = Reference(ws_chart, min_col=12, min_row=4, max_row=last)
         chart3.add_data(data_ref, titles_from_data=True)
         chart3.set_categories(cats)
         chart3.width = 28
         chart3.height = 10
         ws.add_chart(chart3, "D44")
+    if l48_rows:
+        n48 = len(l48_rows)
+        first48 = l48_header_row + 1
+        last48 = l48_header_row + n48
+        chart4 = BarChart()
+        chart4.title = "L48 temporary compromise: solve seconds and per-source solve seconds"
+        chart4.y_axis.title = "seconds"
+        data_ref = Reference(ws_chart, min_col=8, max_col=9,
+                             min_row=l48_header_row, max_row=last48)
+        cats48 = Reference(ws_chart, min_col=1, min_row=first48, max_row=last48)
+        chart4.add_data(data_ref, titles_from_data=True)
+        chart4.set_categories(cats48)
+        chart4.width = 28
+        chart4.height = 10
+        ws.add_chart(chart4, "D64")
+        chart5 = BarChart()
+        chart5.title = "L48 temporary compromise: clean peak device memory (MiB)"
+        chart5.y_axis.title = "MiB"
+        data_ref = Reference(ws_chart, min_col=12, min_row=l48_header_row,
+                             max_row=last48)
+        chart5.add_data(data_ref, titles_from_data=True)
+        chart5.set_categories(cats48)
+        chart5.width = 28
+        chart5.height = 10
+        ws.add_chart(chart5, "D84")
+        chart6 = BarChart()
+        chart6.title = "L48 temporary compromise: max independent true residual"
+        chart6.y_axis.title = "relative residual"
+        data_ref = Reference(ws_chart, min_col=11, min_row=l48_header_row,
+                             max_row=last48)
+        chart6.add_data(data_ref, titles_from_data=True)
+        chart6.set_categories(cats48)
+        chart6.width = 28
+        chart6.height = 10
+        ws.add_chart(chart6, "D104")
     if batch_rows:
         nb = len(batch_rows)
-        chart4 = BarChart()
-        chart4.title = "QCU batch trend: solve seconds"
-        chart4.y_axis.title = "seconds"
-        data_ref = Reference(ws_chart, min_col=4, max_row=b_header_row + nb,
-                             min_row=b_header_row)
-        cats = Reference(ws_chart, min_col=1, min_row=b_header_row + 1,
-                         max_row=b_header_row + nb)
-        chart4.add_data(data_ref, titles_from_data=True)
-        chart4.set_categories(cats)
-        chart4.width = 28
-        chart4.height = 12
-        ws.add_chart(chart4, "D64")
+        chart7 = BarChart()
+        chart7.title = "QCU batch trend (full protocol L24/L32, 12 sources): solve seconds"
+        chart7.y_axis.title = "seconds"
+        data_ref = Reference(ws_chart, min_col=5,
+                             min_row=batch_header_row,
+                             max_row=batch_header_row + nb)
+        cats = Reference(ws_chart, min_col=1, min_row=batch_header_row + 1,
+                         max_row=batch_header_row + nb)
+        chart7.add_data(data_ref, titles_from_data=True)
+        chart7.set_categories(cats)
+        chart7.width = 28
+        chart7.height = 12
+        ws.add_chart(chart7, "D124")
     OUT.parent.mkdir(parents=True, exist_ok=True)
     wb.save(OUT)
     print(f"wrote {OUT} ({OUT.stat().st_size} bytes)")
