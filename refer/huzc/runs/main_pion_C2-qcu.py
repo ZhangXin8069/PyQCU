@@ -195,6 +195,11 @@ def _parse_args(argv=None):
     p.add_argument("--solver", choices=("multigrid", "bicgstab"),
                    default="multigrid",
                    help="native solver: Legacy-MG or standalone Clover BiCGStab")
+    p.add_argument("--mixed-precision", action="store_true",
+                   help="native c128/c64 mixed-precision standalone BiCGStab")
+    p.add_argument("--source-type", choices=("point", "wall"),
+                   default="point",
+                   help="source type: point or wall (same 12 spin/color sources)")
     p.add_argument("--levels", type=int, default=2)
     p.add_argument("--dof", nargs="+", type=int, default=[12, 20])
     p.add_argument("--mg-grid", nargs=4, type=int, default=[4, 4, 4, 4])
@@ -223,13 +228,25 @@ def _parse_args(argv=None):
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--out-dir", default="./output")
     p.add_argument("--save-propagator", action="store_true")
+    p.add_argument("--skip-postprocess", action="store_true",
+                   help="T7 compromise: stop after solve/residual gate, "
+                        "skip propagator assembly/contraction/save")
+    p.add_argument("--source-count", type=int, default=12,
+                   help="T7 compromise: number of SC source components "
+                        "(default 12; <=12)")
     args = p.parse_args(argv)
+    if args.mixed_precision and args.solver != "bicgstab":
+        p.error("--mixed-precision requires --solver bicgstab")
     if args.solver != "multigrid" and args.tune_solver:
         p.error("--tune-solver requires --solver multigrid")
     if args.mass is None:
         args.mass = float(args.mq)
     if args.tol is None:
         args.tol = float(args.precise)
+    if not 1 <= int(args.source_count) <= 12:
+        p.error("--source-count must be in [1, 12]")
+    if int(args.source_count) != 12 and not args.skip_postprocess:
+        p.error("--source-count < 12 requires --skip-postprocess")
     if args.t_list is None:
         args.t_list = list(range(int(args.lat[3])))
     if not args.lime and not args.gauge_h5:
@@ -455,8 +472,13 @@ def main(argv=None) -> int:
     # propagator are still alive exhausts device memory on the 2-DCU tier:
     # PyTorch's caching allocator retains freed torch blocks that the native
     # C++ cudaMallocAsync path cannot reuse.
-    fields_in = [torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
-                 for _ in range(12)]
+    # With --cpu-gauge (L48), keep the 12+12 fermion source/output buffers on
+    # host during hierarchy setup so the overlap-patch setup fits the 16 GB
+    # accelerator; move them to device after m.init().
+    field_device = gauge.device if gauge.device.type == "cpu" else device
+    fields_in = [torch.zeros((4, 3, *local_shape), dtype=dtype,
+                             device=field_device)
+                 for _ in range(int(args.source_count))]
     fields_out = [torch.zeros_like(v) for v in fields_in]
     m = pyqcu.mrhs().give(
         local_fermion_out_list_in_SCxyzt=fields_out,
@@ -468,6 +490,7 @@ def main(argv=None) -> int:
         mass=float(args.mass), csw=float(args.csw),
         atol=float(args.tol), acceptance_atol=float(args.precise),
         max_iter=int(args.max_iter), solver=str(args.solver),
+        mixed_precision=bool(args.mixed_precision),
         levels=(1 if args.solver == "bicgstab" else int(args.levels)),
         dof=tuple(args.dof), mg_grid=tuple(args.mg_grid),
         nv_iters=int(args.nv_iters), nv_tol=float(args.nv_tol),
@@ -477,6 +500,13 @@ def main(argv=None) -> int:
         mu_pre=int(args.mu_pre), mu_post=int(args.mu_post),
         min_size=int(args.min_size), t_boundary=-1, seed=int(args.seed))
     timer.measure("mrhs_init", m.init)
+    if fields_in and fields_in[0].device != device:
+        for index in range(len(fields_in)):
+            fields_in[index] = fields_in[index].to(device)
+            fields_out[index] = fields_out[index].to(device)
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        _mem_report("after_fields_to_device")
     _mem_report("after_mrhs_init")
     global_t = int(lat[3])
     c2 = np.zeros((pnum, 16, 4, 4, global_t, global_t), dtype=np.complex128)
@@ -489,18 +519,29 @@ def main(argv=None) -> int:
 
     def _prepare_source(tsrc):
         nonlocal previous_tsrc
-        if (spatial_origin_rank and previous_tsrc is not None
+        wall = args.source_type == "wall"
+        # A wall source spans every spatial site, so every rank owning the
+        # source time slice writes its local spatial slab.  A point source at
+        # global (0,0,0) lives only on the rank with zero spatial coordinate.
+        origin_rank = True if wall else spatial_origin_rank
+        if (origin_rank and previous_tsrc is not None
                 and t0 <= previous_tsrc < t1):
             old_t = previous_tsrc - t0
-            for component in range(12):
+            for component in range(int(args.source_count)):
                 spin, color = divmod(component, 3)
-                fields_in[component][spin, color, 0, 0, 0, old_t] = 0.0
-        owner = spatial_origin_rank and t0 <= tsrc < t1
+                if wall:
+                    fields_in[component][spin, color, :, :, :, old_t] = 0.0
+                else:
+                    fields_in[component][spin, color, 0, 0, 0, old_t] = 0.0
+        owner = origin_rank and t0 <= tsrc < t1
         if owner:
             local_t = tsrc - t0
-            for component in range(12):
+            for component in range(int(args.source_count)):
                 spin, color = divmod(component, 3)
-                fields_in[component][spin, color, 0, 0, 0, local_t] = 1.0
+                if wall:
+                    fields_in[component][spin, color, :, :, :, local_t] = 1.0
+                else:
+                    fields_in[component][spin, color, 0, 0, 0, local_t] = 1.0
         previous_tsrc = tsrc
         if os.environ.get("PYQCU_SOURCE_DEBUG") == "1":
             sync_now()
@@ -568,6 +609,10 @@ def main(argv=None) -> int:
             _mem_report(f"after_solve[tsrc={tsrc}]")
             report = getattr(m, "last_report", None) or {}
             rows = report.get("sources", [])
+            gate_values = [row.get("preconditioner_gate_events")
+                           for row in rows
+                           if row.get("preconditioner_gate_events") is not None]
+            gate_events = max(gate_values) if gate_values else None
             relative_values = [row.get("relative_residual") for row in rows]
             if any(value is None or not math.isfinite(float(value))
                    for value in relative_values):
@@ -591,8 +636,16 @@ def main(argv=None) -> int:
                     f"native_group_solver={report.get('native_group_solver')} "
                     f"source_seconds={[round(float(row.get('seconds', 0.0)), 6) for row in rows]} "
                     f"iterations={[row.get('iterations') for row in rows]} "
-                    f"relative_residual={relative_values}",
+                    f"relative_residual={relative_values} "
+                    f"gate_events={gate_events} "
+                    f"gate_disabled={None if gate_events is None else bool(gate_events)}",
                     flush=True)
+            if args.skip_postprocess:
+                if device.type == "cuda":
+                    torch.cuda.empty_cache()
+                _mem_report(f"after_tsrc[tsrc={tsrc}]")
+                comm.Barrier()
+                continue
             local_prop = timer.measure(
                 f"propagator_assemble[tsrc={tsrc}]",
                 pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt,
@@ -639,7 +692,7 @@ def main(argv=None) -> int:
     sync_now()
     _mem_report("after_mrhs_end")
     comm.Barrier()
-    if rank == 0:
+    if rank == 0 and not args.skip_postprocess:
         save_started = perf_counter()
         precision_label = str(args.precise)
         for ip, (pz, py, px) in enumerate(pmodes):
@@ -656,11 +709,15 @@ def main(argv=None) -> int:
         script="refer/huzc/runs/main_pion_C2-qcu.py", backend=args.backend,
         lattice=list(lat), grid=list(grid), local_shape=list(local_shape),
         dtype=str(args.dtype), mass=float(args.mass), csw=float(args.csw),
-        solver=str(args.solver),
+        solver=str(args.solver), source_type=str(args.source_type),
+        mixed_precision=bool(args.mixed_precision),
         levels=(1 if args.solver == "bicgstab" else int(args.levels)),
         dof=list(args.dof),
         mg_grid=list(args.mg_grid), t_list=list(args.t_list), mom=int(args.mom),
-        mrhs_batch=int(args.mrhs_batch), outer=str(m.outer),
+        mrhs_batch=int(args.mrhs_batch),
+        source_count=int(args.source_count),
+        skip_postprocess=bool(args.skip_postprocess),
+        outer=str(m.outer),
         mu_pre=m.mu_pre, mu_post=m.mu_post,
         tune_winner=(None if tune_payload is None
                      else tune_payload.get("best_label")),

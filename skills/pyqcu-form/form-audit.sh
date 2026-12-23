@@ -74,6 +74,8 @@ while IFS=$'\t' read -r severity rule path message; do
         WARNING:DOC_EXTENSION:docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx|\
         WARNING:DOC_EXTENSION:docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx|\
         WARNING:DOC_EXTENSION:docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx|\
+        WARNING:DOC_EXTENSION:docs/L32_latest_measurements_20261222.xlsx|\
+        WARNING:DOC_EXTENSION:docs/PyQCU_final_measurements_20261223.xlsx|\
         WARNING:DOC_EXTENSION:docs/nsls_kupl_qcu_0.1.35_measurements.xlsx)
             # 2026-12-17/18 user-requested comparison workbooks in docs plus the
             # corrected aligned/tuned re-measurement workbook and the NSLS

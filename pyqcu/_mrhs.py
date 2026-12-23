@@ -16,10 +16,13 @@ group of right-hand sides:
    * ``whole_lat_size`` and ``grid_size`` — global ``[X,Y,Z,T]`` and 4D
      process grid; every local tensor must match ``whole // grid``;
    * ``qcu_verbose``, ``mrhs_verbose`` and ``mrhs_batch`` — verbosity and the
-     source-group size (must be a divisor of the current input list length).
-     ``mrhs_batch`` defaults to 4 and must divide the current input list
-     length; ``mrhs_batch=1`` runs one independent runtime transaction per
-     source (``mode="single_source_fallback"``), while ``mrhs_batch>1`` opens one
+     source-group size (must be a positive integer <= the current input list
+     length).  ``mrhs_batch`` defaults to 4; groups are formed from the start
+     in chunks of at most ``mrhs_batch`` sources, and a non-divisible final
+     group is allowed as a shorter tail (for example, 12 sources with
+     ``mrhs_batch=8`` runs groups of 8 and 4).  ``mrhs_batch=1`` runs one
+     independent runtime transaction per source
+     (``mode="single_source_fallback"``), while ``mrhs_batch>1`` opens one
      persistent ``QcuSession`` per group (``mode="mrhs_shared_setup"``,
      ``batch_grouping="shared_qcu_session_per_group"``).  On CUDA that group
      also initializes one persistent native ``LatticeCloverMultigrid`` object
@@ -56,7 +59,9 @@ group of right-hand sides:
      send/recv, batch vectors/dots and per-RHS full-operator residual); its
      row scope begins with ``standalone_clover_bicgstab_evenpc_fused_`` on
      CUDA or ``kupl_standalone_clover_bicgstab_fused_`` on KUPL.
-     Mixed-precision, odd-only and unsupported configurations keep the
+     Mixed-precision c128 multi-RHS (c64 mirror, c64 Krylov, c128
+     reliable-update true-residual batch) is supported by the fused native
+     path; odd-only and otherwise unsupported configurations keep the
      persistent per-source standalone path.
 
 2. :meth:`mrhs.init` (no arguments) initializes the solver once.  Torch uses
@@ -78,7 +83,8 @@ group of right-hand sides:
    (and enables native mixed precision via ``mixed_precision=True``); native
    multigrid builds a real hierarchy with the shipped native asset builders
    and solves with ``applyCloverMultigridQcu`` (CUDA supports 2-4 levels and
-   multi-rank; KUPL supports 2 levels, single rank).
+   multi-rank; KUPL supports 2 levels multi-rank and deeper mixed levels are
+   currently rejected explicitly by the native KUPL C++ hierarchy).
 3. :meth:`mrhs.run` (no arguments) solves the **current** contents of
    ``local_fermion_in_list_in_SCxyzt`` into the **current** contents of
    ``local_fermion_out_list_in_SCxyzt``.  The attributes may be replaced
@@ -437,9 +443,8 @@ class _NativeMrhsAdapter:
             return False
         if os.environ.get("PYQCU_BISTABCG_ODD_ONLY") is not None:
             return False
-        mixed = os.environ.get("PYQCU_CLOVER_BISTABCG_MIXED", "")
-        if mixed not in ("", "0"):
-            return False
+        # Mixed-precision fused multi-RHS is implemented by the native
+        # c64-mirror/c128-reliable-update path in mrhs_multigrid.cu.
         if os.environ.get("PYQCU_CLOVER_BISTABCG_SYMMETRIC") == "0":
             return False
         return True
@@ -541,12 +546,24 @@ class _NativeMrhsAdapter:
                     "converged": bool(math.isfinite(relative)
                                       and relative <= float(tolerance)),
                     "fused_multi_rhs_kernel": True,
+                    "native_multi_rhs_kernel": True,
+                    "mixed_precision": bool(
+                        os.environ.get(
+                            "PYQCU_CLOVER_BISTABCG_MIXED", "").lower()
+                        not in ("", "0", "false", "off", "no")),
                     "fused_rhs_width": int(chunk_count),
                     "fused_rhs_total": int(count),
                     "fused_multi_rhs_scope": (
-                        "standalone_clover_bicgstab_evenpc_fused_"
-                        "wilson_clover_vector_dot_reconstruct_"
-                        "true_residual;halo_send_recv_batched"
+                        ("standalone_clover_bicgstab_evenpc_fused_"
+                         "c64_mirror_c64_krylov_c128_reliable_update_"
+                         "wilson_clover_vector_dot_reconstruct_"
+                         "true_residual;halo_send_recv_batched"
+                         if os.environ.get(
+                             "PYQCU_CLOVER_BISTABCG_MIXED", "").lower()
+                         not in ("", "0", "false", "off", "no") else
+                         "standalone_clover_bicgstab_evenpc_fused_"
+                         "wilson_clover_vector_dot_reconstruct_"
+                         "true_residual;halo_send_recv_batched")
                         if self.backend == "cuda" else
                         "kupl_standalone_clover_bicgstab_fused_"
                         "onsite_dslash_schur_vector_dot_reconstruct_"
@@ -770,9 +787,9 @@ class _NativeMrhsMultigridAdapter:
         if os.environ.get("PYQCU_MRHS_FUSED", "1").lower() in (
                 "0", "false", "off", "no"):
             return False
-        if self.levels != 2:
-            return False
         if self.backend == "kupl":
+            if self.levels != 2:
+                return False
             if os.environ.get("KUPL_CLOVER_MIXED", "0").lower() not in (
                     "", "0", "false", "off", "no"):
                 return False
@@ -909,11 +926,13 @@ class _NativeMrhsMultigridAdapter:
                     "converged": bool(math.isfinite(relative)
                                       and relative <= float(tolerance)),
                     "fused_multi_rhs_kernel": True,
+                    "native_multi_rhs_kernel": True,
                     "fused_rhs_width": int(chunk_count),
                     "fused_rhs_total": int(count),
                     "fused_multi_rhs_scope": (
                         "fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;"
                         "coarse_bicgstab_dslash_halo_vector_dots_batched;"
+                        "all_levels_vcycle_mr_batch;"
                         "halo_send_recv_batched"
                         if self.backend == "cuda" else
                         "kupl_clover_schur_mr_fgmres_vector_ops_fused;"
@@ -1279,10 +1298,10 @@ class mrhs:
             raise TypeError("mrhs_batch must be a positive integer") from exc
         if batch < 1:
             raise ValueError(f"mrhs_batch must be >= 1, got {mrhs_batch}")
-        if batch > len(inputs) or len(inputs) % batch:
+        if batch > len(inputs):
             raise ValueError(
-                f"mrhs_batch={batch} must be a divisor of the number of "
-                f"input sources ({len(inputs)})")
+                f"mrhs_batch={batch} must be <= the number of input sources "
+                f"({len(inputs)})")
 
         whole = _tuple4(whole_lat_size, "whole_lat_size")
         grid = _tuple4(grid_size, "grid_size")
@@ -1577,10 +1596,10 @@ class mrhs:
         batch = int(batch)
         if batch < 1:
             raise ValueError(f"mrhs_batch must be >= 1, got {batch}")
-        if batch > len(inputs) or len(inputs) % batch:
+        if batch > len(inputs):
             raise ValueError(
-                f"mrhs_batch={batch} must be a divisor of the number of input "
-                f"sources ({len(inputs)})")
+                f"mrhs_batch={batch} must be <= the number of input sources "
+                f"({len(inputs)})")
         expected = (4, 3, *local_shape)
         cpu_gauge_ok = (self.backend == "cuda"
                         and gauge.device.type == "cpu")
@@ -1799,10 +1818,6 @@ class mrhs:
                 raise ValueError(
                     "native Legacy-MG requires restart > 0 to enable the "
                     f"coarse correction cadence, got restart={self.restart}")
-            if self.backend == "kupl" and self.levels > 2:
-                raise NotImplementedError(
-                    "native KUPL Legacy-MG supports levels=2 (one coarse "
-                    f"transition), got levels={self.levels}")
         from pyqcu import tools as _tools
         from pyqcu.api import BiCGStabControl
         from pyqcu.cuda import QcuRuntime, define
@@ -1897,11 +1912,18 @@ class mrhs:
                 int(local_shape[0]), int(local_shape[1]),
                 int(local_shape[2]), int(local_shape[3]) // 2)
             coarse1 = _check_level_geometry(fine_odd, self.mg_grid, 2)[0]
+            _coarse_types = None
+            if self.backend == "kupl" and self.levels > 2:
+                _coarse_types = (
+                    [define._LAT_C64_]
+                    + [define._LAT_C128_] * (self.levels - 2))
             configure_legacy_mg(
                 runtime.params, runtime.argv, define, local_shape,
                 self.levels, self.dof, self.mg_grid, self.atol,
                 self.restart, self.coarse_max_iter,
-                self.coarse_tol_factor, coarse_data_type=define._LAT_C64_)
+                self.coarse_tol_factor,
+                coarse_data_type=define._LAT_C64_,
+                coarse_data_types=_coarse_types)
             asset_dtype = torch.complex64
             asset_runtime = QcuRuntime.from_lattice(
                 tuple(int(v) for v in local_shape), mass=runtime_mass,
@@ -1932,29 +1954,95 @@ class mrhs:
                     dof_coarse=int(self.dof[1]), mg_grid=self.mg_grid,
                     nv_iters=self.nv_iters, seed=self.seed,
                     nv_tol=self.nv_tol)
-                # The same-size asset Clovers are no longer needed once the
-                # local null vectors exist; release them before the overlap
-                # patch setup allocates its own patch Clover/workspace
-                # buffers.
-                del ace, acei, aco, acoi, asset_fields, asset_runtime
-                gc.collect()
-                if device.type == "cuda" and torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-                from pyqcu.cuda.multigrid._distributed_legacy import (
-                    build_distributed_cuda_assets)
-                device_marker = torch.empty(
-                    1, dtype=asset_dtype, device=device)
-                assets = build_distributed_cuda_assets(
-                    runtime=runtime, qcu_module=qcu_module, define=define,
-                    local_fields=(device_marker,), local_null=local_null,
-                    local_gauge_full=gauge_c64_cpu, lattice=whole_lat,
-                    grid=grid, local_shape=local_shape, mass=runtime_mass,
-                    csw=self.csw, dof=self.dof, mg_grid=self.mg_grid,
-                    seed=self.seed, atol=self.atol, restart=self.restart,
-                    coarse_max_iter=self.coarse_max_iter,
-                    coarse_tol_factor=self.coarse_tol_factor,
-                    backend=self.backend)
-                del local_null, device_marker
+                if self.levels > 2:
+                    from pyqcu._native_mg_assets import (
+                        _build_kupl_mixed_deep_assets,
+                        _build_distributed_deep_cuda_assets,
+                        configure_legacy_mg as _configure_mixed_mg)
+                    _configure_mixed_mg(
+                        asset_runtime.params, asset_runtime.argv, define,
+                        local_shape, self.levels, self.dof, self.mg_grid,
+                        self.atol, self.restart, self.coarse_max_iter,
+                        self.coarse_tol_factor,
+                        coarse_data_type=define._LAT_C64_)
+                    if self.backend == "kupl":
+                        from pyqcu.cuda.multigrid._distributed_legacy import (
+                            build_distributed_cuda_assets)
+                        device_marker = torch.empty(
+                            1, dtype=asset_dtype, device=device)
+                        level1_assets = build_distributed_cuda_assets(
+                            runtime=runtime, qcu_module=qcu_module,
+                            define=define,
+                            local_fields=(device_marker,),
+                            local_null=local_null,
+                            local_gauge_full=gauge_c64_cpu,
+                            lattice=whole_lat, grid=grid,
+                            local_shape=local_shape, mass=runtime_mass,
+                            csw=self.csw, dof=self.dof,
+                            mg_grid=self.mg_grid, seed=self.seed,
+                            atol=self.atol, restart=self.restart,
+                            coarse_max_iter=self.coarse_max_iter,
+                            coarse_tol_factor=self.coarse_tol_factor,
+                            backend=self.backend)
+                        assets = _build_kupl_mixed_deep_assets(
+                            level1_assets=level1_assets, runtime=runtime,
+                            qcu_module=qcu_module, define=define,
+                            local_shape=local_shape, dof=self.dof,
+                            mg_grid=self.mg_grid, seed=self.seed,
+                            levels=self.levels, nv_iters=self.nv_iters,
+                            nv_tol=self.nv_tol, mass=runtime_mass,
+                            csw=self.csw, atol=self.atol,
+                            restart=self.restart,
+                            coarse_max_iter=self.coarse_max_iter,
+                            coarse_tol_factor=self.coarse_tol_factor)
+                        del local_null, device_marker
+                    else:
+                        assets = _build_distributed_deep_cuda_assets(
+                            runtime=asset_runtime, qcu_module=qcu_module,
+                            define=define,
+                            local_fields=(gauge_c64_compact,),
+                            local_null=local_null,
+                            local_gauge_full=gauge_c64_cpu,
+                            lattice=whole_lat, grid=grid,
+                            local_shape=local_shape, mass=runtime_mass,
+                            csw=self.csw, dof=self.dof,
+                            mg_grid=self.mg_grid, seed=self.seed,
+                            atol=self.atol, restart=self.restart,
+                            coarse_max_iter=self.coarse_max_iter,
+                            coarse_tol_factor=self.coarse_tol_factor,
+                            backend=self.backend, levels=self.levels,
+                            nv_iters=self.nv_iters, nv_tol=self.nv_tol)
+                    del ace, acei, aco, acoi, asset_fields, asset_runtime
+                    gc.collect()
+                    if device.type == "cuda" and torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                else:
+                    # The same-size asset Clovers are no longer needed once
+                    # the local null vectors exist; release them before the
+                    # overlap patch setup allocates its own patch Clover/
+                    # workspace buffers.
+                    del ace, acei, aco, acoi, asset_fields, asset_runtime
+                    gauge_c64_compact = None
+                    gc.collect()
+                    if device.type == "cuda" and torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    from pyqcu.cuda.multigrid._distributed_legacy import (
+                        build_distributed_cuda_assets)
+                    device_marker = torch.empty(
+                        1, dtype=asset_dtype, device=device)
+                    null_holder = [local_null]
+                    del local_null
+                    assets = build_distributed_cuda_assets(
+                        runtime=runtime, qcu_module=qcu_module, define=define,
+                        local_fields=(device_marker,), local_null=null_holder,
+                        local_gauge_full=gauge_c64_cpu, lattice=whole_lat,
+                        grid=grid, local_shape=local_shape, mass=runtime_mass,
+                        csw=self.csw, dof=self.dof, mg_grid=self.mg_grid,
+                        seed=self.seed, atol=self.atol, restart=self.restart,
+                        coarse_max_iter=self.coarse_max_iter,
+                        coarse_tol_factor=self.coarse_tol_factor,
+                        backend=self.backend)
+                    del null_holder, device_marker
             else:
                 assets = build_legacy_assets(
                     runtime=runtime, qcu_module=qcu_module, define=define,
@@ -2328,7 +2416,11 @@ class mrhs:
                 "give() again (the hierarchy is tied to the gauge identity)")
         batch = int(self.mrhs_batch)
         count = len(inputs)
-        batch_count = count // batch
+        batch_count = (count + batch - 1) // batch
+        batch_sizes = [
+            min(batch, count - index * batch)
+            for index in range(batch_count)
+        ]
         started = perf_counter()
         rows: list[dict[str, Any]] = []
         begin_batch = getattr(self._solver, "begin_batch", None)
@@ -2349,7 +2441,7 @@ class mrhs:
                              and fused_available())
             for batch_index in range(batch_count):
                 begin = batch_index * batch
-                end = begin + batch
+                end = min(begin + batch, count)
                 if begin_batch is not None:
                     begin_batch(grouped=True)
                 try:
@@ -2412,6 +2504,7 @@ class mrhs:
             "mode": mode,
             "mrhs_batch": batch,
             "batch_count": batch_count,
+            "batch_sizes": batch_sizes,
             "source_count": count,
             "batch_grouping": ("shared_qcu_session_per_group" if batch > 1
                                else "independent_single_source_transactions"),

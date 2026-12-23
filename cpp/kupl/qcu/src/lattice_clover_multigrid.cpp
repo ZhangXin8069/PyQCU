@@ -504,13 +504,13 @@ public:
       const int level_type = params_[base + 6];
       if (level_type != params_[kDataType]) {
         const bool supported_mixed =
-            level == 1 && num_levels_ == 2 &&
+            level == 1 &&
             params_[kDataType] == kLatC128 && level_type == kLatC64;
         if (!supported_mixed) {
           throw std::runtime_error(
-              "KUPL legacy MG supports only a two-level c128-fine/c64-coarse "
-              "mixed hierarchy; other per-level dtype combinations are "
-              "rejected");
+              "KUPL legacy MG supports only a c128-fine/c64-coarse-first-level "
+              "mixed hierarchy (deeper levels must match the c128 fine "
+              "precision); other per-level dtype combinations are rejected");
         }
         mixed_coarse_ = true;
       }
@@ -1047,6 +1047,26 @@ private:
           clover_odd_, clover_even_inv_, clover_odd_inv_);
       canonical_to_full(out, canonical_output_.data());
       return;
+    }
+    if constexpr (std::is_same<Real, double>::value) {
+      if (mixed_coarse_ && level == 1) {
+        using F = Complex<float>;
+        const int E = levels_[1].E;
+        const int X = levels_[1].dims[0], Y = levels_[1].dims[1];
+        const int Z = levels_[1].dims[2], T = levels_[1].dims[3];
+        const std::size_t count = static_cast<std::size_t>(E) * X * Y * Z * T;
+        std::vector<F> in64(count), out64(count);
+        for (std::size_t i = 0; i < count; ++i) {
+          in64[i] = F(static_cast<float>(in[i].real()),
+                      static_cast<float>(in[i].imag()));
+        }
+        apply_coarse64(out64, in64);
+        for (std::size_t i = 0; i < count; ++i) {
+          out[i] = Complex<Real>(static_cast<Real>(out64[i].real()),
+                                 static_cast<Real>(out64[i].imag()));
+        }
+        return;
+      }
     }
     LegacyMgLevel<Real> &state = levels_[level];
     set_.multigrid_coarse_dslash_wide(
@@ -3480,7 +3500,8 @@ private:
       }
     } else {
       std::fill(state.x.begin(), state.x.end(), Complex<Real>(0));
-      if (!(level == num_levels_ - 1 && mixed_coarse_)) {
+      if (!(num_levels_ == 2 && level == num_levels_ - 1 &&
+            mixed_coarse_)) {
         state.has_solution = false;
         state.r0_ref = Real(0);
       }
@@ -3489,7 +3510,7 @@ private:
       rhs_norm = std::sqrt(mg_norm2(state.rhs, distributed_));
       state.target = state.tolerance * rhs_norm;
     }
-    if (level == num_levels_ - 1 && mixed_coarse_) {
+    if (num_levels_ == 2 && level == num_levels_ - 1 && mixed_coarse_) {
       std::vector<Complex<Real>> correction;
       const bool coarse_ok = bicgstab_coarse64(rhs, correction,
                                                state.tolerance);

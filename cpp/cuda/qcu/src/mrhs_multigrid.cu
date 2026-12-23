@@ -783,6 +783,68 @@ struct BatchScratch {
   }
 };
 
+template <typename T>
+struct DeepBatchScratch {
+  int num_levels = 0;
+  int n_rhs = 0;
+  cudaStream_t stream = nullptr;
+  void *rhs[8] = {};
+  void *x[8] = {};
+  void *r[8] = {};
+  void *v[8] = {};
+  void *corr[8] = {};
+  size_t vec_n[8] = {};
+  bool is_float[8] = {};
+  CoarseBatchHaloBase *halo[8][2] = {};
+
+  void alloc(const LatticeCloverMultigrid<T> &mg, int nr, cudaStream_t st) {
+    num_levels = mg.num_levels;
+    n_rhs = nr;
+    stream = st;
+    for (int lev = 1; lev < num_levels; ++lev) {
+      vec_n[lev] = mg.levels[lev].vec_sz;
+      is_float[lev] = (mg.level_data_type[lev] == _LAT_C64_);
+      const size_t elem =
+          is_float[lev] ? sizeof(LatticeComplex<float>)
+                        : sizeof(LatticeComplex<double>);
+      const size_t bytes =
+          static_cast<size_t>(nr) * vec_n[lev] * elem;
+      if (bytes == 0) continue;
+      auto alloc_one = [&](void **ptr) { checkCudaErrors(cudaMalloc(ptr, bytes)); };
+      alloc_one(&rhs[lev]);
+      alloc_one(&x[lev]);
+      alloc_one(&r[lev]);
+      alloc_one(&v[lev]);
+      alloc_one(&corr[lev]);
+    }
+  }
+
+  static void free_one(void *&ptr) {
+    if (ptr != nullptr) {
+      cudaFree(ptr);
+      ptr = nullptr;
+    }
+  }
+
+  void free() {
+    if (stream != nullptr) cudaStreamSynchronize(stream);
+    for (int lev = 0; lev < 8; ++lev) {
+      free_one(rhs[lev]);
+      free_one(x[lev]);
+      free_one(r[lev]);
+      free_one(v[lev]);
+      free_one(corr[lev]);
+      for (int t = 0; t < 2; ++t) {
+        delete halo[lev][t];
+        halo[lev][t] = nullptr;
+      }
+    }
+    num_levels = 0;
+  }
+
+  ~DeepBatchScratch() { free(); }
+};
+
 template <typename T, typename U>
 void restrict_batch_typed(LatticeCloverMultigrid<T> &mg, void *c_rhs,
                           const LatticeComplex<T> *fine, int n_rhs,
@@ -916,12 +978,14 @@ void mixed_coarse_dslash_batch_typed(LatticeCloverMultigrid<T> &mg,
 // original per-RHS mixed_solve_typed loop without changing semantics.
 template <typename T, typename U>
 bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
-                              BatchScratch<T> &ws, int n_rhs,
+                              BatchScratch<T> &ws, DeepBatchScratch<T> &dw,
+                              int lev, LatticeComplex<U> *sol,
+                              const LatticeComplex<U> *rhs, int n_rhs,
                               cudaStream_t stream) {
-  const int max_iter = mg.levels[1].max_iter;
-  if (max_iter <= 0 || max_iter > 8) return false;
+  const int max_iter = mg.levels[lev].max_iter;
+  if (max_iter <= 0) return false;
   if (std::getenv("PYQCU_MG_COARSE_WARM") != nullptr) return false;
-  const size_t n_c = static_cast<size_t>(mg.levels[1].vec_sz);
+  const size_t n_c = static_cast<size_t>(mg.levels[lev].vec_sz);
   const size_t elems = static_cast<size_t>(n_rhs) * n_c;
   const size_t state_stride = static_cast<size_t>(ws.n_rhs) * n_c;
   LatticeComplex<U> *base = reinterpret_cast<LatticeComplex<U> *>(ws.c_state);
@@ -932,8 +996,6 @@ bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
   LatticeComplex<U> *v = base + 4 * state_stride;
   LatticeComplex<U> *s = base + 5 * state_stride;
   LatticeComplex<U> *t = base + 6 * state_stride;
-  LatticeComplex<U> *rhs = reinterpret_cast<LatticeComplex<U> *>(ws.c_rhs);
-  LatticeComplex<U> *sol = reinterpret_cast<LatticeComplex<U> *>(ws.c_sol);
   const bool u_is_float = sizeof(U) == sizeof(float);
   LatticeComplex<U> *partials0 = reinterpret_cast<LatticeComplex<U> *>(
       u_is_float ? static_cast<void *>(ws.f64_partials0)
@@ -953,12 +1015,12 @@ bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
   LatticeComplex<U> *omega_dev = reinterpret_cast<LatticeComplex<U> *>(
       u_is_float ? static_cast<void *>(ws.f64_alpha2_dev)
                  : static_cast<void *>(ws.alpha2_dev));
-  CoarseBatchHaloBase *&halo_base = ws.coarse_halo[u_is_float ? 0 : 1];
+  CoarseBatchHaloBase *&halo_base = dw.halo[lev][u_is_float ? 0 : 1];
   if (halo_base == nullptr) halo_base = new CoarseBatchHalo<U, T>();
   CoarseBatchHalo<U, T> *coarse_halo =
       static_cast<CoarseBatchHalo<U, T> *>(halo_base);
-  coarse_halo->ensure(mg.set_ptr, mg.levels[1].dof, mg.levels[1].X,
-                      mg.levels[1].Y, mg.levels[1].Z, mg.levels[1].Lt,
+  coarse_halo->ensure(mg.set_ptr, mg.levels[lev].dof, mg.levels[lev].X,
+                      mg.levels[lev].Y, mg.levels[lev].Z, mg.levels[lev].Lt,
                       ws.n_rhs);
   coarse_halo->set_profile(&mg.prof_halo_pack_ms, &mg.prof_halo_wait_ms);
   const size_t copy_bytes = elems * sizeof(LatticeComplex<U>);
@@ -1106,7 +1168,7 @@ bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
     {
       const double q0 = coarse_now();
       mixed_coarse_dslash_batch_typed<T, U>(
-          mg, coarse_halo, 1, static_cast<void *>(v),
+          mg, coarse_halo, lev, static_cast<void *>(v),
           static_cast<const void *>(p), n_rhs, n_c, stream);
       checkCudaErrors(cudaGetLastError());
       prof_dslash += coarse_now() - q0;
@@ -1152,7 +1214,7 @@ bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
     {
       const double q0 = coarse_now();
       mixed_coarse_dslash_batch_typed<T, U>(
-          mg, coarse_halo, 1, static_cast<void *>(t),
+          mg, coarse_halo, lev, static_cast<void *>(t),
           static_cast<const void *>(s), n_rhs, n_c, stream);
       checkCudaErrors(cudaGetLastError());
       prof_dslash += coarse_now() - q0;
@@ -1227,15 +1289,249 @@ bool solve_coarse_batch_typed(LatticeCloverMultigrid<T> &mg,
 // halo exchange per direction cover all RHS columns; a scalar breakdown falls
 // back to the existing validated mixed_solve_typed loop without changing
 // semantics.  The report records this scope explicitly.
+template <typename T, typename P, typename C>
+void restrict_batch_level(LatticeCloverMultigrid<T> &mg, void *c_rhs,
+                          const void *fine, int fl, int n_rhs,
+                          size_t fine_stride, size_t coarse_stride,
+                          cudaStream_t stream) {
+  const int E = mg.levels[fl + 1].dof;
+  const int e = mg.levels[fl].dof;
+  const int Xf = mg.levels[fl].X, Yf = mg.levels[fl].Y;
+  const int Zf = mg.levels[fl].Z, Tf = mg.levels[fl].Lt;
+  const int Xc = mg.levels[fl + 1].X, Yc = mg.levels[fl + 1].Y;
+  const int Zc = mg.levels[fl + 1].Z, Tc = mg.levels[fl + 1].Lt;
+  const int out_n = E * Xc * Yc * Zc * Tc;
+  dim3 grid(static_cast<unsigned int>((out_n + 255) / 256));
+  mrhs_restrict_batch_kernel<C, P><<<grid, 256, 0, stream>>>(
+      c_rhs, fine, mg.null_vecs[fl], E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
+      n_rhs, static_cast<long long>(fine_stride),
+      static_cast<long long>(coarse_stride));
+  check_kernel_error<T>();
+}
+
+template <typename T, typename P, typename C>
+void prolong_batch_level(LatticeCloverMultigrid<T> &mg, void *fine_corr,
+                         const void *c_sol, int fl, int n_rhs,
+                         size_t fine_stride, size_t coarse_stride,
+                         cudaStream_t stream) {
+  const int E = mg.levels[fl + 1].dof;
+  const int e = mg.levels[fl].dof;
+  const int Xf = mg.levels[fl].X, Yf = mg.levels[fl].Y;
+  const int Zf = mg.levels[fl].Z, Tf = mg.levels[fl].Lt;
+  const int Xc = mg.levels[fl + 1].X, Yc = mg.levels[fl + 1].Y;
+  const int Zc = mg.levels[fl + 1].Z, Tc = mg.levels[fl + 1].Lt;
+  const int out_n = e * Xf * Yf * Zf * Tf;
+  dim3 grid(static_cast<unsigned int>((out_n + 255) / 256));
+  mrhs_prolong_batch_kernel<P, C><<<grid, 256, 0, stream>>>(
+      fine_corr, c_sol, mg.null_vecs[fl], E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc,
+      Tc, n_rhs, static_cast<long long>(fine_stride),
+      static_cast<long long>(coarse_stride));
+  check_kernel_error<T>();
+}
+
+template <typename T, typename U>
+void coarse_mr_steps_batch(LatticeCloverMultigrid<T> &mg,
+                           BatchScratch<T> &ws, DeepBatchScratch<T> &dw,
+                           int lev, int steps, int n_rhs,
+                           cudaStream_t stream) {
+  if (steps <= 0 || lev <= 0) return;
+  LatticeComplex<U> *x = static_cast<LatticeComplex<U> *>(dw.x[lev]);
+  LatticeComplex<U> *r = static_cast<LatticeComplex<U> *>(dw.r[lev]);
+  LatticeComplex<U> *v = static_cast<LatticeComplex<U> *>(dw.v[lev]);
+  const size_t n_l = dw.vec_n[lev];
+  const bool u_is_float = (sizeof(U) == sizeof(float));
+  LatticeComplex<U> *partials0 = reinterpret_cast<LatticeComplex<U> *>(
+      u_is_float ? static_cast<void *>(ws.f64_partials0)
+                 : static_cast<void *>(ws.dot_partials0));
+  LatticeComplex<U> *partials1 = reinterpret_cast<LatticeComplex<U> *>(
+      u_is_float ? static_cast<void *>(ws.f64_partials1)
+                 : static_cast<void *>(ws.dot_partials1));
+  LatticeComplex<U> *result0 = reinterpret_cast<LatticeComplex<U> *>(
+      u_is_float ? static_cast<void *>(ws.f64_result0)
+                 : static_cast<void *>(ws.dot_result0));
+  LatticeComplex<U> *result1 = reinterpret_cast<LatticeComplex<U> *>(
+      u_is_float ? static_cast<void *>(ws.f64_result1)
+                 : static_cast<void *>(ws.dot_result1));
+  LatticeComplex<U> *alpha_dev = reinterpret_cast<LatticeComplex<U> *>(
+      u_is_float ? static_cast<void *>(ws.f64_alpha_dev)
+                 : static_cast<void *>(ws.alpha_dev));
+  LatticeComplex<U> *alpha2_dev = reinterpret_cast<LatticeComplex<U> *>(
+      u_is_float ? static_cast<void *>(ws.f64_alpha2_dev)
+                 : static_cast<void *>(ws.alpha2_dev));
+  CoarseBatchHaloBase *&halo_base = dw.halo[lev][u_is_float ? 0 : 1];
+  if (halo_base == nullptr) halo_base = new CoarseBatchHalo<U, T>();
+  CoarseBatchHalo<U, T> *halo =
+      static_cast<CoarseBatchHalo<U, T> *>(halo_base);
+  halo->ensure(mg.set_ptr, mg.levels[lev].dof, mg.levels[lev].X,
+               mg.levels[lev].Y, mg.levels[lev].Z, mg.levels[lev].Lt,
+               dw.n_rhs);
+  halo->set_profile(&mg.prof_halo_pack_ms, &mg.prof_halo_wait_ms);
+  for (int step = 0; step < steps; ++step) {
+    mixed_coarse_dslash_batch_typed<T, U>(
+        mg, halo, lev, static_cast<void *>(v), static_cast<const void *>(r),
+        n_rhs, n_l, stream);
+    std::vector<std::complex<U> > num, den;
+    batch_dot_pair_host<U>(partials0, partials1, result0, result1, v, r, v,
+                           static_cast<int>(n_l), n_rhs, 256, stream, num,
+                           den, true);
+    std::vector<std::complex<U> > alpha(n_rhs, std::complex<U>(0, 0));
+    std::vector<std::complex<U> > neg(n_rhs, std::complex<U>(0, 0));
+    for (int b = 0; b < n_rhs; ++b) {
+      bool bad = !std::isfinite(static_cast<double>(num[b].real())) ||
+                 !std::isfinite(static_cast<double>(num[b].imag())) ||
+                 !std::isfinite(static_cast<double>(den[b].real())) ||
+                 !std::isfinite(static_cast<double>(den[b].imag())) ||
+                 den[b].real() <= static_cast<U>(1e-30);
+      if (!bad) {
+        std::complex<U> a =
+            num[b] / std::complex<U>(den[b].real(), static_cast<U>(0));
+        if (!std::isfinite(static_cast<double>(a.real())) ||
+            !std::isfinite(static_cast<double>(a.imag())))
+          bad = true;
+        if (!bad) {
+          alpha[b] = a;
+          neg[b] = -a;
+        }
+      }
+    }
+    launch_upload_alpha<U>(alpha_dev, alpha, stream);
+    launch_upload_alpha<U>(alpha2_dev, neg, stream);
+    dim3 grid(static_cast<unsigned int>((n_l + 255) / 256),
+              static_cast<unsigned int>(n_rhs));
+    mrhs_axpy_batch_kernel<U><<<grid, 256, 0, stream>>>(
+        x, r, alpha_dev, n_rhs, n_l);
+    check_kernel_error<T>();
+    mrhs_axpy_batch_kernel<U><<<grid, 256, 0, stream>>>(
+        r, v, alpha2_dev, n_rhs, n_l);
+    check_kernel_error<T>();
+  }
+}
+
+template <typename T, typename U>
+void batch_vcycle_level(LatticeCloverMultigrid<T> &mg,
+                        BatchScratch<T> &ws, DeepBatchScratch<T> &dw,
+                        int lev, int n_rhs, cudaStream_t stream) {
+  LatticeComplex<U> *x = static_cast<LatticeComplex<U> *>(dw.x[lev]);
+  LatticeComplex<U> *rhs = static_cast<LatticeComplex<U> *>(dw.rhs[lev]);
+  LatticeComplex<U> *r = static_cast<LatticeComplex<U> *>(dw.r[lev]);
+  LatticeComplex<U> *v = static_cast<LatticeComplex<U> *>(dw.v[lev]);
+  const size_t n_l = dw.vec_n[lev];
+  const size_t elems = static_cast<size_t>(n_rhs) * n_l;
+  if (lev >= mg.num_levels - 1) {
+    const bool ok = solve_coarse_batch_typed<T, U>(
+        mg, ws, dw, lev, x, rhs, n_rhs, stream);
+    if (!ok) {
+      for (int b = 0; b < n_rhs; ++b) {
+        const LatticeComplex<U> *src = rhs + static_cast<size_t>(b) * n_l;
+        LatticeComplex<U> *dst = x + static_cast<size_t>(b) * n_l;
+        mg.template mixed_copy_typed<U>(mg.mixed_levels[lev].rhs, src, n_l);
+        mg.template mixed_solve_typed<U>(lev);
+        mg.template mixed_copy_typed<U>(dst, mg.mixed_levels[lev].x, n_l);
+      }
+      checkCudaErrors(cudaStreamSynchronize(stream));
+    }
+    return;
+  }
+  checkCudaErrors(cudaMemsetAsync(x, 0, elems * sizeof(LatticeComplex<U>),
+                                  stream));
+  checkCudaErrors(cudaMemcpyAsync(r, rhs, elems * sizeof(LatticeComplex<U>),
+                                  cudaMemcpyDeviceToDevice, stream));
+  int mu_pre = mg.set_ptr->host_params[_MG_MU_PRE_];
+  if (mu_pre < 0)
+    mu_pre = 0;
+  else if (mu_pre == 0)
+    mu_pre = 4;
+  const int mu_post = mg.mg_mu_post();
+  int level_mu_pre = mu_pre;
+  int level_mu_post = mu_post;
+  if (lev >= 1) {
+    if (const char *env_pre = std::getenv("PYQCU_MG_COARSE_MU_PRE")) {
+      const int value = std::atoi(env_pre);
+      level_mu_pre = value > 0 ? value : 0;
+    }
+    if (const char *env_post = std::getenv("PYQCU_MG_COARSE_MU_POST")) {
+      const int value = std::atoi(env_post);
+      level_mu_post = value > 0 ? value : 0;
+    }
+  }
+  coarse_mr_steps_batch<T, U>(mg, ws, dw, lev, level_mu_pre, n_rhs, stream);
+  const int child = lev + 1;
+  const size_t child_n = dw.vec_n[child];
+  const int parent_type = mg.level_data_type[lev];
+  const int child_type = mg.level_data_type[child];
+  if (child_type == _LAT_C64_) {
+    if (parent_type == _LAT_C64_)
+      restrict_batch_level<T, float, float>(mg, dw.rhs[child], r, lev,
+                                            n_rhs, n_l, child_n, stream);
+    else
+      restrict_batch_level<T, double, float>(mg, dw.rhs[child], r, lev,
+                                             n_rhs, n_l, child_n, stream);
+    batch_vcycle_level<T, float>(mg, ws, dw, child, n_rhs, stream);
+    if (parent_type == _LAT_C64_)
+      prolong_batch_level<T, float, float>(mg, dw.corr[lev], dw.x[child],
+                                           lev, n_rhs, n_l, child_n, stream);
+    else
+      prolong_batch_level<T, double, float>(mg, dw.corr[lev], dw.x[child],
+                                            lev, n_rhs, n_l, child_n, stream);
+  } else if (child_type == _LAT_C128_) {
+    if (parent_type == _LAT_C64_)
+      restrict_batch_level<T, float, double>(mg, dw.rhs[child], r, lev,
+                                             n_rhs, n_l, child_n, stream);
+    else
+      restrict_batch_level<T, double, double>(mg, dw.rhs[child], r, lev,
+                                              n_rhs, n_l, child_n, stream);
+    batch_vcycle_level<T, double>(mg, ws, dw, child, n_rhs, stream);
+    if (parent_type == _LAT_C64_)
+      prolong_batch_level<T, float, double>(mg, dw.corr[lev], dw.x[child],
+                                            lev, n_rhs, n_l, child_n, stream);
+    else
+      prolong_batch_level<T, double, double>(mg, dw.corr[lev], dw.x[child],
+                                             lev, n_rhs, n_l, child_n, stream);
+  } else {
+    throw std::runtime_error("unsupported mixed coarse level precision");
+  }
+  LatticeComplex<U> *corr = static_cast<LatticeComplex<U> *>(dw.corr[lev]);
+  {
+    int blocks = static_cast<int>((elems + 255) / 256);
+    if (blocks > 65535) blocks = 65535;
+    mrhs_axpy_scalar_batch_kernel<U><<<blocks, 256, 0, stream>>>(
+        x, corr, LatticeComplex<U>(static_cast<U>(1), static_cast<U>(0)),
+        elems);
+    check_kernel_error<T>();
+  }
+  {
+    const bool u_is_float = (sizeof(U) == sizeof(float));
+    CoarseBatchHaloBase *&halo_base = dw.halo[lev][u_is_float ? 0 : 1];
+    if (halo_base == nullptr) halo_base = new CoarseBatchHalo<U, T>();
+    CoarseBatchHalo<U, T> *halo =
+        static_cast<CoarseBatchHalo<U, T> *>(halo_base);
+    halo->ensure(mg.set_ptr, mg.levels[lev].dof, mg.levels[lev].X,
+                 mg.levels[lev].Y, mg.levels[lev].Z, mg.levels[lev].Lt,
+                 dw.n_rhs);
+    halo->set_profile(&mg.prof_halo_pack_ms, &mg.prof_halo_wait_ms);
+    mixed_coarse_dslash_batch_typed<T, U>(
+        mg, halo, lev, static_cast<void *>(v), static_cast<const void *>(x),
+        n_rhs, n_l, stream);
+    int blocks = static_cast<int>((elems + 255) / 256);
+    if (blocks > 65535) blocks = 65535;
+    mrhs_axpy_diff_batch_kernel<U><<<blocks, 256, 0, stream>>>(
+        r, rhs, v, LatticeComplex<U>(static_cast<U>(1), static_cast<U>(0)),
+        elems);
+    check_kernel_error<T>();
+  }
+  coarse_mr_steps_batch<T, U>(mg, ws, dw, lev, level_mu_post, n_rhs, stream);
+}
+
 template <typename T>
 void apply_mg_prec_batch_impl(LatticeCloverMultigrid<T> &mg,
-                              BatchScratch<T> &ws, LatticeComplex<T> *out,
+                              BatchScratch<T> &ws, DeepBatchScratch<T> &dw,
+                              LatticeComplex<T> *out,
                               const LatticeComplex<T> *in, int n_rhs) {
-  if (mg.num_levels != 2 || !mg.mixed_precision ||
+  if (mg.num_levels < 2 || !mg.mixed_precision ||
       mg.mixed_levels == nullptr) {
     throw std::runtime_error(
-        "fused multi-RHS MG preconditioner requires two levels and mixed "
-        "coarse precision (PYQCU_MG_COARSE_C64=1)");
+        "fused multi-RHS MG preconditioner requires at least two levels and "
+        "mixed coarse precision (PYQCU_MG_COARSE_C64=1)");
   }
   const int n_vec = static_cast<int>(mg.levels[0].vec_sz);
   const int n = n_vec;
@@ -1306,60 +1602,36 @@ void apply_mg_prec_batch_impl(LatticeCloverMultigrid<T> &mg,
       std::chrono::duration<double, std::milli>(
           std::chrono::steady_clock::now().time_since_epoch())
           .count();
-  if (mg.level_data_type[1] == _LAT_C64_) {
-    restrict_batch_typed<T, float>(
-        mg, ws.c_rhs, ws.prec_res, n_rhs, static_cast<size_t>(n), n_c, stream);
-    const bool batch_coarse =
-        solve_coarse_batch_typed<T, float>(mg, ws, n_rhs, stream);
-    if (!batch_coarse) {
-      for (int b = 0; b < n_rhs; ++b) {
-        const void *src_b =
-            static_cast<const char *>(ws.c_rhs) +
-            static_cast<size_t>(b) * n_c * sizeof(LatticeComplex<float>);
-        mg.template mixed_copy_typed<float>(mg.mixed_levels[1].rhs, src_b, n_c);
-        mg.template mixed_solve_typed<float>(1);
-        void *dst_b = static_cast<char *>(ws.c_sol) +
-                      static_cast<size_t>(b) * n_c *
-                          sizeof(LatticeComplex<float>);
-        mg.template mixed_copy_typed<float>(dst_b, mg.mixed_levels[1].x, n_c);
-      }
-    }
-    checkCudaErrors(cudaStreamSynchronize(stream));
-    if (mrhs_dbg && mrhs_rank == 0) {
-      const double cms =
-          std::chrono::duration<double, std::milli>(
-              std::chrono::steady_clock::now().time_since_epoch())
-              .count() - mrhs_coarse_t0;
-      std::fprintf(stderr,
-                   "PYQCU_MG_MRHS_DEBUG: prec_coarse B=%d ms=%.1f\n",
-                   n_rhs, cms);
-      std::fflush(stderr);
-    }
-    prolong_batch_typed<T, float>(mg, ws.prec_corr, ws.c_sol, n_rhs,
-                                  static_cast<size_t>(n), n_c, stream);
-  } else if (mg.level_data_type[1] == _LAT_C128_) {
-    restrict_batch_typed<T, double>(
-        mg, ws.c_rhs, ws.prec_res, n_rhs, static_cast<size_t>(n), n_c, stream);
-    const bool batch_coarse =
-        solve_coarse_batch_typed<T, double>(mg, ws, n_rhs, stream);
-    if (!batch_coarse) {
-      for (int b = 0; b < n_rhs; ++b) {
-        const void *src_b =
-            static_cast<const char *>(ws.c_rhs) +
-            static_cast<size_t>(b) * n_c * sizeof(LatticeComplex<double>);
-        mg.template mixed_copy_typed<double>(mg.mixed_levels[1].rhs, src_b, n_c);
-        mg.template mixed_solve_typed<double>(1);
-        void *dst_b = static_cast<char *>(ws.c_sol) +
-                      static_cast<size_t>(b) * n_c *
-                          sizeof(LatticeComplex<double>);
-        mg.template mixed_copy_typed<double>(dst_b, mg.mixed_levels[1].x, n_c);
-      }
-    }
-    checkCudaErrors(cudaStreamSynchronize(stream));
-    prolong_batch_typed<T, double>(mg, ws.prec_corr, ws.c_sol, n_rhs,
-                                  static_cast<size_t>(n), n_c, stream);
+  const int child_type = mg.level_data_type[1];
+  if (child_type == _LAT_C64_) {
+    restrict_batch_level<T, T, float>(
+        mg, dw.rhs[1], ws.prec_res, 0, n_rhs, static_cast<size_t>(n), n_c,
+        stream);
+    batch_vcycle_level<T, float>(mg, ws, dw, 1, n_rhs, stream);
+    prolong_batch_level<T, T, float>(
+        mg, ws.prec_corr, dw.x[1], 0, n_rhs, static_cast<size_t>(n), n_c,
+        stream);
+  } else if (child_type == _LAT_C128_) {
+    restrict_batch_level<T, T, double>(
+        mg, dw.rhs[1], ws.prec_res, 0, n_rhs, static_cast<size_t>(n), n_c,
+        stream);
+    batch_vcycle_level<T, double>(mg, ws, dw, 1, n_rhs, stream);
+    prolong_batch_level<T, T, double>(
+        mg, ws.prec_corr, dw.x[1], 0, n_rhs, static_cast<size_t>(n), n_c,
+        stream);
   } else {
     throw std::runtime_error("unsupported mixed coarse level precision");
+  }
+  checkCudaErrors(cudaStreamSynchronize(stream));
+  if (mrhs_dbg && mrhs_rank == 0) {
+    const double cms =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count() - mrhs_coarse_t0;
+    std::fprintf(stderr,
+                 "PYQCU_MG_MRHS_DEBUG: prec_coarse B=%d levels=%d ms=%.1f\n",
+                 n_rhs, mg.num_levels, cms);
+    std::fflush(stderr);
   }
   checkCudaErrors(cudaStreamSynchronize(stream));
   // out += corr
@@ -1469,10 +1741,10 @@ void qcu::LatticeCloverMultigrid<T>::run_multi_rhs(
     double *relative_out, int rhs_tile) {
   using namespace qcu::mrhs_detail;
   if (n_rhs <= 0) return;
-  if (num_levels != 2 || !mixed_precision || mixed_levels == nullptr) {
+  if (num_levels < 2 || !mixed_precision || mixed_levels == nullptr) {
     throw std::runtime_error(
-        "run_multi_rhs requires a two-level mixed-precision hierarchy "
-        "(PYQCU_MG_COARSE_C64=1)");
+        "run_multi_rhs requires a mixed-precision hierarchy with at least two "
+        "levels (PYQCU_MG_COARSE_C64=1)");
   }
   if (set_ptr->host_params[_MG_USE_INIT_GUESS_] != 0) {
     throw std::runtime_error(
@@ -1509,6 +1781,8 @@ void qcu::LatticeCloverMultigrid<T>::run_multi_rhs(
   const int Bmax = std::min(tile, n_rhs);
   BatchScratch<T> ws;
   ws.alloc(Bmax, static_cast<size_t>(n), static_cast<size_t>(n_c), stream);
+  DeepBatchScratch<T> dw;
+  dw.alloc(*this, Bmax, stream);
   if (fine_clover_block_diagonal_) {
     pack_clover_compact<T, T><<<set_ptr->gridDim, set_ptr->blockDim, 0,
                                  stream>>>(
@@ -1730,7 +2004,7 @@ void qcu::LatticeCloverMultigrid<T>::run_multi_rhs(
         if (active_count == 0) break;
         LatticeComplex<T> *Vj = V + static_cast<size_t>(j) * b_elems;
         LatticeComplex<T> *Zj = Z + static_cast<size_t>(j) * b_elems;
-        apply_mg_prec_batch_impl<T>(*this, ws, Zj, Vj, B);
+        apply_mg_prec_batch_impl<T>(*this, ws, dw, Zj, Vj, B);
         if (mrhs_dbg && mrhs_rank == 0) {
           int nact = 0, max_it = 0;
           for (int b = 0; b < B; ++b) {
@@ -2196,6 +2470,172 @@ void bistabcg_prepare_rhs_batch(
   }
 }
 
+template <typename T>
+struct MixedBistabcgBatchWorkspace {
+  LatticeSet<float> *set = nullptr;
+  cudaStream_t own_stream = nullptr;
+  cudaStream_t stream = nullptr;
+  void *gauge = nullptr;
+  void *clover_ee_inv = nullptr;
+  void *clover_oo_inv = nullptr;
+  LatticeComplex<float> *r = nullptr;
+  LatticeComplex<float> *r_tilde = nullptr;
+  LatticeComplex<float> *p = nullptr;
+  LatticeComplex<float> *v = nullptr;
+  LatticeComplex<float> *s = nullptr;
+  LatticeComplex<float> *t = nullptr;
+  LatticeComplex<float> *ds0 = nullptr;
+  LatticeComplex<float> *ds1 = nullptr;
+  LatticeComplex<float> *coeff = nullptr;
+  LatticeComplex<float> *host_coeff = nullptr;
+  LatticeComplex<float> *partials0 = nullptr;
+  LatticeComplex<float> *partials1 = nullptr;
+  LatticeComplex<float> *result0 = nullptr;
+  LatticeComplex<float> *result1 = nullptr;
+  HaloWorkspace<float> halo;
+  int n_rhs = 0;
+  size_t n = 0;
+  bool valid = false;
+
+  template <typename P>
+  static void free_ptr(P *&ptr) {
+    if (ptr != nullptr) {
+      cudaFree(ptr);
+      ptr = nullptr;
+    }
+  }
+
+  void release() {
+    if (set != nullptr) {
+      cudaDeviceSynchronize();
+      if (own_stream != nullptr) set->stream = own_stream;
+    }
+    free_ptr(gauge);
+    free_ptr(clover_ee_inv);
+    free_ptr(clover_oo_inv);
+    free_ptr(r);
+    free_ptr(r_tilde);
+    free_ptr(p);
+    free_ptr(v);
+    free_ptr(s);
+    free_ptr(t);
+    free_ptr(ds0);
+    free_ptr(ds1);
+    free_ptr(coeff);
+    if (host_coeff != nullptr) {
+      cudaFreeHost(host_coeff);
+      host_coeff = nullptr;
+    }
+    free_ptr(partials0);
+    free_ptr(partials1);
+    free_ptr(result0);
+    free_ptr(result1);
+    halo.free();
+    if (set != nullptr) {
+      set->end();
+      delete set;
+      set = nullptr;
+    }
+    valid = false;
+  }
+
+  ~MixedBistabcgBatchWorkspace() { release(); }
+
+  void alloc(LatticeSet<T> *src, void *gauge128, const void *ee_inv128,
+             const void *oo_inv128, bool block_diag, int nr, size_t vec_n,
+             int nblocks, cudaStream_t st) {
+    n_rhs = nr;
+    n = vec_n;
+    stream = st;
+    int params64[_HOP_PARAMS_SIZE_];
+    for (int i = 0; i < _PARAMS_SIZE_; ++i)
+      params64[i] = src->host_params[i];
+    for (int i = _PARAMS_SIZE_; i < _HOP_PARAMS_SIZE_; ++i) params64[i] = 0;
+    params64[_LAT_T_] *= 2;
+    params64[_DATA_TYPE_] = _LAT_C64_;
+    params64[_SET_PLAN_] = _SET_PLAN1_;
+    float argv64[_ARGV_SIZE_];
+    for (int i = 0; i < _ARGV_SIZE_; ++i)
+      argv64[i] = static_cast<float>(src->host_argv[i]);
+    set = new LatticeSet<float>();
+    set->give(params64, argv64, src->set_ptrs_);
+    set->init();
+    checkCudaErrors(cudaStreamSynchronize(set->stream));
+    own_stream = set->stream;
+    set->stream = st;
+
+    const size_t gauge_n =
+        static_cast<size_t>(_LAT_PCCD_) * static_cast<size_t>(src->lat_4dim);
+    const size_t clover_n =
+        (block_diag ? static_cast<size_t>(_LAT_COMPACT_SCSC_)
+                    : static_cast<size_t>(_LAT_SCSC_)) *
+        static_cast<size_t>(src->lat_4dim);
+    const size_t vec_bytes =
+        static_cast<size_t>(nr) * vec_n * sizeof(LatticeComplex<float>);
+    auto alloc_one = [&](void **ptr, size_t bytes) {
+      checkCudaErrors(cudaMalloc(ptr, bytes));
+    };
+    alloc_one(&gauge, gauge_n * sizeof(LatticeComplex<float>));
+    alloc_one(&clover_ee_inv, clover_n * sizeof(LatticeComplex<float>));
+    alloc_one(&clover_oo_inv, clover_n * sizeof(LatticeComplex<float>));
+    auto alloc_vec = [&](LatticeComplex<float> **ptr) {
+      alloc_one(reinterpret_cast<void **>(ptr), vec_bytes);
+    };
+    alloc_vec(&r);
+    alloc_vec(&r_tilde);
+    alloc_vec(&p);
+    alloc_vec(&v);
+    alloc_vec(&s);
+    alloc_vec(&t);
+    alloc_vec(&ds0);
+    alloc_vec(&ds1);
+    alloc_one(reinterpret_cast<void **>(&coeff),
+              3 * static_cast<size_t>(nr) * sizeof(LatticeComplex<float>));
+    checkCudaErrors(cudaMallocHost(
+        reinterpret_cast<void **>(&host_coeff),
+        3 * static_cast<size_t>(nr) * sizeof(LatticeComplex<float>)));
+    const size_t dot_bytes =
+        static_cast<size_t>(nr) * static_cast<size_t>(nblocks) *
+        sizeof(LatticeComplex<float>);
+    alloc_one(reinterpret_cast<void **>(&partials0), dot_bytes);
+    alloc_one(reinterpret_cast<void **>(&partials1), dot_bytes);
+    alloc_one(reinterpret_cast<void **>(&result0),
+              static_cast<size_t>(nr) * sizeof(LatticeComplex<float>));
+    alloc_one(reinterpret_cast<void **>(&result1),
+              static_cast<size_t>(nr) * sizeof(LatticeComplex<float>));
+
+    auto launch_cast = [&](LatticeComplex<float> *dst, const void *src_ptr,
+                           size_t count) {
+      int blocks = static_cast<int>((count + 255) / 256);
+      if (blocks > 65535) blocks = 65535;
+      if (blocks < 1) blocks = 1;
+      mrhs_cast_batch_kernel<float, T><<<blocks, 256, 0, st>>>(
+          dst, static_cast<const LatticeComplex<T> *>(src_ptr), count);
+      check_kernel_error<T>();
+    };
+    launch_cast(static_cast<LatticeComplex<float> *>(gauge), gauge128, gauge_n);
+    if (block_diag) {
+      pack_clover_compact<float, T><<<src->gridDim, src->blockDim, 0, st>>>(
+          static_cast<const LatticeComplex<T> *>(ee_inv128),
+          static_cast<LatticeComplex<float> *>(clover_ee_inv),
+          src->device_params);
+      check_kernel_error<T>();
+      pack_clover_compact<float, T><<<src->gridDim, src->blockDim, 0, st>>>(
+          static_cast<const LatticeComplex<T> *>(oo_inv128),
+          static_cast<LatticeComplex<float> *>(clover_oo_inv),
+          src->device_params);
+      check_kernel_error<T>();
+    } else {
+      launch_cast(static_cast<LatticeComplex<float> *>(clover_ee_inv),
+                  ee_inv128, clover_n);
+      launch_cast(static_cast<LatticeComplex<float> *>(clover_oo_inv),
+                  oo_inv128, clover_n);
+    }
+    checkCudaErrors(cudaStreamSynchronize(st));
+    valid = true;
+  }
+};
+
 }  // namespace mrhs_detail
 
 template <typename T>
@@ -2247,9 +2687,9 @@ void run_clover_bistabcg_multi_rhs(
   if (!symmetric_pc)
     throw std::runtime_error(
         "fused standalone BiCGStab requires symmetric Schur preconditioning");
-  if (mixed_env)
+  if (mixed_env && sizeof(T) != sizeof(double))
     throw std::runtime_error(
-        "fused standalone BiCGStab does not support the mixed c64 mirror");
+        "fused standalone mixed BiCGStab requires complex128");
   if (set_ptr->host_params[_SET_PLAN_] != _SET_PLAN1_ &&
       set_ptr->host_params[_SET_PLAN_] != _SET_PLAN2_)
     throw std::runtime_error(
@@ -2280,6 +2720,12 @@ void run_clover_bistabcg_multi_rhs(
     check_kernel_error<T>();
     compact_ee_inv = ws.compact0;
     compact_oo_inv = ws.compact1;
+  }
+  MixedBistabcgBatchWorkspace<T> mixed_ws;
+  const bool mixed_mode = mixed_env;
+  if (mixed_mode) {
+    mixed_ws.alloc(set_ptr, gauge, clover_ee_inv, clover_oo_inv, block_diag,
+                   Bmax, static_cast<size_t>(n), ws.nblocks, stream);
   }
   LatticeComplex<T> *alpha_dev = ws.coeff;
   LatticeComplex<T> *omega_dev = ws.coeff + ws.n_rhs;
@@ -2385,6 +2831,304 @@ void run_clover_bistabcg_multi_rhs(
     std::vector<std::complex<T> > omega_up(B, std::complex<T>(0, 0));
 
     if (any_initial) {
+      if (mixed_mode) {
+        LatticeComplex<float> *m_alpha_dev = mixed_ws.coeff;
+        LatticeComplex<float> *m_omega_dev =
+            mixed_ws.coeff + mixed_ws.n_rhs;
+        LatticeComplex<float> *m_beta_dev =
+            mixed_ws.coeff + 2 * mixed_ws.n_rhs;
+        LatticeComplex<float> *m_host_alpha = mixed_ws.host_coeff;
+        LatticeComplex<float> *m_host_omega =
+            mixed_ws.host_coeff + mixed_ws.n_rhs;
+        LatticeComplex<float> *m_host_beta =
+            mixed_ws.host_coeff + 2 * mixed_ws.n_rhs;
+        auto upload64 = [&](LatticeComplex<float> *host,
+                            LatticeComplex<float> *dev,
+                            const std::vector<std::complex<float>> &vals,
+                            int count) {
+          for (int i = 0; i < count; ++i)
+            host[i] = LatticeComplex<float>(vals[i].real(), vals[i].imag());
+          checkCudaErrors(cudaMemcpyAsync(
+              dev, host,
+              static_cast<size_t>(count) * sizeof(LatticeComplex<float>),
+              cudaMemcpyHostToDevice, stream));
+        };
+        auto cast_to_64 = [&](LatticeComplex<float> *dst,
+                              const LatticeComplex<T> *src_ptr,
+                              size_t count) {
+          int blocks = static_cast<int>((count + 255) / 256);
+          if (blocks > 65535) blocks = 65535;
+          if (blocks < 1) blocks = 1;
+          mrhs_cast_batch_kernel<float, T><<<blocks, 256, 0, stream>>>(
+              dst, src_ptr, count);
+          check_kernel_error<T>();
+        };
+        auto finite_f = [](const std::complex<float> &z) {
+          return std::isfinite(z.real()) && std::isfinite(z.imag());
+        };
+        const float kappa_f = mixed_ws.set->kappa();
+        const float kappa2_f = kappa_f * kappa_f;
+        const bool mixed_solved_even = solved_even;
+        const void *m_solved_inv =
+            mixed_solved_even ? mixed_ws.clover_ee_inv
+                              : mixed_ws.clover_oo_inv;
+        const void *m_other_inv =
+            mixed_solved_even ? mixed_ws.clover_oo_inv
+                              : mixed_ws.clover_ee_inv;
+        int interval = 48;
+        if (const char *env =
+                std::getenv("PYQCU_CLOVER_BISTABCG_MIXED_INTERVAL")) {
+          const int val = std::atoi(env);
+          if (val >= 2) interval = val;
+        }
+        double delta = 1.0e-5;
+        if (const char *env =
+                std::getenv("PYQCU_CLOVER_BISTABCG_MIXED_DELTA")) {
+          const double val = std::atof(env);
+          if (val > 0.0 && val < 1.0) delta = val;
+        }
+        const double eps32 = static_cast<double>(
+            std::numeric_limits<float>::epsilon());
+        double trigger_factor = 1.0;
+        if (const char *env =
+                std::getenv("PYQCU_CLOVER_BISTABCG_MIXED_TRIGGER")) {
+          const double val = std::atof(env);
+          if (val > 0.0) trigger_factor = val;
+        }
+        const double delta_norm2 = delta * delta;
+        cast_to_64(mixed_ws.r, r, elems);
+        cast_to_64(mixed_ws.r_tilde, r, elems);
+        checkCudaErrors(cudaMemsetAsync(
+            mixed_ws.p, 0, elems * sizeof(LatticeComplex<float>), stream));
+        checkCudaErrors(cudaMemsetAsync(
+            mixed_ws.v, 0, elems * sizeof(LatticeComplex<float>), stream));
+        std::vector<std::complex<float>> rho_prev_s(
+            B, std::complex<float>(1.0f, 0.0f));
+        std::vector<std::complex<float>> alpha_s(
+            B, std::complex<float>(1.0f, 0.0f));
+        std::vector<std::complex<float>> omega_s(
+            B, std::complex<float>(1.0f, 0.0f));
+        std::vector<std::complex<float>> beta_s(
+            B, std::complex<float>(0.0f, 0.0f));
+        std::vector<std::complex<float>> alpha_up_s(
+            B, std::complex<float>(0.0f, 0.0f));
+        std::vector<std::complex<float>> omega_up_s(
+            B, std::complex<float>(0.0f, 0.0f));
+        std::vector<double> ref_norm2(B, 0.0);
+        std::vector<double> last_reliable(B, 0.0);
+        std::vector<int> stagnant(B, 0);
+        for (int b = 0; b < B; ++b) {
+          ref_norm2[b] = static_cast<double>(rhs_dot[b].real());
+          last_reliable[b] = ref_norm2[b];
+        }
+        int total = 0;
+        bool first_chunk = true;
+        bool mixed_broken = false;
+        (void)first_chunk;
+        while (total < max_iter && !mixed_broken) {
+          bool any_active = false;
+          for (int b = 0; b < B; ++b)
+            if (active[b]) any_active = true;
+          if (!any_active) break;
+          int chunk_iters = interval;
+          if (chunk_iters > max_iter - total) chunk_iters = max_iter - total;
+          checkCudaErrors(cudaMemcpyAsync(
+              t, x, elems * sizeof(LatticeComplex<T>),
+              cudaMemcpyDeviceToDevice, stream));
+          bool chunk_finite = true;
+          bool triggered = false;
+          for (int inner = 0; inner < chunk_iters; ++inner) {
+            ++total;
+            std::vector<std::complex<float>> rho, norm2;
+            batch_dot_two_host<float>(
+                mixed_ws.partials0, mixed_ws.partials1, mixed_ws.result0,
+                mixed_ws.result1, mixed_ws.r_tilde, mixed_ws.r, mixed_ws.r,
+                mixed_ws.r, n, B, ws.nblocks, stream, rho, norm2);
+            for (int b = 0; b < B; ++b) {
+              if (!active[b]) {
+                beta_s[b] = std::complex<float>(0.0f, 0.0f);
+                omega_up_s[b] = std::complex<float>(0.0f, 0.0f);
+                continue;
+              }
+              if (!finite_f(rho[b]) || !finite_f(norm2[b]) ||
+                  !finite_f(rho_prev_s[b]) || !finite_f(alpha_s[b]) ||
+                  !finite_f(omega_s[b]) ||
+                  std::abs(omega_s[b]) <= 1.0e-30f ||
+                  std::abs(rho_prev_s[b]) <= 1.0e-30f) {
+                chunk_finite = false;
+                break;
+              }
+              beta_s[b] = (rho[b] / rho_prev_s[b]) *
+                          (alpha_s[b] / omega_s[b]);
+              if (!finite_f(beta_s[b])) {
+                chunk_finite = false;
+                break;
+              }
+              rho_prev_s[b] = rho[b];
+              omega_up_s[b] = omega_s[b];
+            }
+            if (!chunk_finite) break;
+            upload64(m_host_beta, m_beta_dev, beta_s, B);
+            upload64(m_host_omega, m_omega_dev, omega_up_s, B);
+            dim3 mgrid(static_cast<unsigned int>((lat_xyzt + 255) / 256),
+                       static_cast<unsigned int>(B));
+            mrhs_bicgstab_p_batch_kernel<float><<<mgrid, 256, 0, stream>>>(
+                mixed_ws.p, mixed_ws.r, mixed_ws.v, m_beta_dev,
+                m_omega_dev, B, static_cast<long long>(n), lat_xyzt);
+            check_kernel_error<T>();
+            bistabcg_apply_m_batch<float>(
+                mixed_ws.set, mixed_ws.gauge, m_solved_inv, m_other_inv,
+                kappa2_f, block_diag, mixed_solved_even, mixed_ws.v,
+                mixed_ws.p, mixed_ws.ds0, mixed_ws.ds1, B, n, lat_xyzt,
+                stream, mixed_ws.halo);
+            std::vector<std::complex<float>> rtv;
+            batch_dot_host<float>(
+                mixed_ws.partials0, mixed_ws.result0, mixed_ws.r_tilde,
+                mixed_ws.v, n, B, ws.nblocks, stream, rtv);
+            for (int b = 0; b < B; ++b) {
+              if (!active[b]) {
+                alpha_up_s[b] = std::complex<float>(0.0f, 0.0f);
+                continue;
+              }
+              if (!finite_f(rtv[b]) || std::abs(rtv[b]) <= 1.0e-30f) {
+                chunk_finite = false;
+                break;
+              }
+              alpha_s[b] = rho[b] / rtv[b];
+              if (!finite_f(alpha_s[b])) {
+                chunk_finite = false;
+                break;
+              }
+              alpha_up_s[b] = alpha_s[b];
+            }
+            if (!chunk_finite) break;
+            upload64(m_host_alpha, m_alpha_dev, alpha_up_s, B);
+            mrhs_bicgstab_s_batch_kernel<float><<<mgrid, 256, 0, stream>>>(
+                mixed_ws.s, mixed_ws.r, mixed_ws.v, m_alpha_dev, B,
+                static_cast<long long>(n), lat_xyzt);
+            check_kernel_error<T>();
+            bistabcg_apply_m_batch<float>(
+                mixed_ws.set, mixed_ws.gauge, m_solved_inv, m_other_inv,
+                kappa2_f, block_diag, mixed_solved_even, mixed_ws.t,
+                mixed_ws.s, mixed_ws.ds0, mixed_ws.ds1, B, n, lat_xyzt,
+                stream, mixed_ws.halo);
+            std::vector<std::complex<float>> ts, tt;
+            batch_dot_pair_host<float>(
+                mixed_ws.partials0, mixed_ws.partials1, mixed_ws.result0,
+                mixed_ws.result1, mixed_ws.t, mixed_ws.s, mixed_ws.t, n, B,
+                ws.nblocks, stream, ts, tt, true);
+            for (int b = 0; b < B; ++b) {
+              if (!active[b]) {
+                omega_up_s[b] = std::complex<float>(0.0f, 0.0f);
+                continue;
+              }
+              if (!finite_f(ts[b]) || !finite_f(tt[b]) ||
+                  std::abs(tt[b]) <= 1.0e-30f) {
+                chunk_finite = false;
+                break;
+              }
+              omega_s[b] = ts[b] / tt[b];
+              if (!finite_f(omega_s[b])) {
+                chunk_finite = false;
+                break;
+              }
+              omega_up_s[b] = omega_s[b];
+            }
+            if (!chunk_finite) break;
+            upload64(m_host_omega, m_omega_dev, omega_up_s, B);
+            mrhs_bicgstab_rx_mixed_batch_kernel<T, float>
+                <<<mgrid, 256, 0, stream>>>(
+                    mixed_ws.r, x, mixed_ws.p, mixed_ws.s, mixed_ws.t,
+                    m_alpha_dev, m_omega_dev, B,
+                    static_cast<long long>(n), lat_xyzt);
+            check_kernel_error<T>();
+            for (int b = 0; b < B; ++b)
+              if (active[b]) iterations[b] = total;
+            if ((inner & 1) == 1 || inner == chunk_iters - 1) {
+              std::vector<std::complex<float>> norm64;
+              batch_dot_host<float>(
+                  mixed_ws.partials0, mixed_ws.result0, mixed_ws.r,
+                  mixed_ws.r, n, B, ws.nblocks, stream, norm64);
+              bool trigger = false;
+              for (int b = 0; b < B; ++b) {
+                if (!active[b]) continue;
+                if (!finite_f(norm64[b]) || norm64[b].real() < 0.0f) {
+                  chunk_finite = false;
+                  break;
+                }
+                const double n64 = static_cast<double>(norm64[b].real());
+                double floor_norm2 = 16.0 * eps32 * eps32 * ref_norm2[b];
+                double trigger_norm2 = stop_tol2[b] * trigger_factor;
+                if (trigger_norm2 < floor_norm2)
+                  trigger_norm2 = floor_norm2;
+                if (n64 < trigger_norm2 ||
+                    n64 < delta_norm2 * ref_norm2[b])
+                  trigger = true;
+              }
+              if (!chunk_finite) break;
+              if (trigger) {
+                triggered = true;
+                break;
+              }
+            }
+          }
+          (void)triggered;
+          if (!chunk_finite) {
+            checkCudaErrors(cudaMemcpyAsync(
+                x, t, elems * sizeof(LatticeComplex<T>),
+                cudaMemcpyDeviceToDevice, stream));
+            mixed_broken = true;
+            break;
+          }
+          bistabcg_apply_m_batch<T>(
+              set_ptr, gauge, solved_inv, other_inv, kappa2, block_diag,
+              solved_even, ws.p, x, ds0, ds1, B, n, lat_xyzt, stream,
+              ws.halo);
+          {
+            int blocks = static_cast<int>((elems + 255) / 256);
+            if (blocks > 65535) blocks = 65535;
+            mrhs_axpy_diff_batch_kernel<T><<<blocks, 256, 0, stream>>>(
+                r, r_tilde, ws.p,
+                LatticeComplex<T>(static_cast<T>(1), static_cast<T>(0)),
+                elems);
+            check_kernel_error<T>();
+          }
+          std::vector<std::complex<T>> true_norm;
+          batch_dot_host<T>(ws.partials0, ws.result0, r, r, n, B,
+                            ws.nblocks, stream, true_norm);
+          bool true_finite = true;
+          for (int b = 0; b < B; ++b) {
+            if (!active[b]) continue;
+            const double tn = static_cast<double>(true_norm[b].real());
+            if (!std::isfinite(tn) || tn < 0.0) {
+              true_finite = false;
+              break;
+            }
+            if (tn < stop_tol2[b]) {
+              active[b] = 0;
+              converged[b] = 1;
+              iterations[b] = total;
+              continue;
+            }
+            if (tn > 0.9 * last_reliable[b])
+              ++stagnant[b];
+            else
+              stagnant[b] = 0;
+            last_reliable[b] = tn;
+            ref_norm2[b] = tn;
+          }
+          if (!true_finite) {
+            checkCudaErrors(cudaMemcpyAsync(
+                x, t, elems * sizeof(LatticeComplex<T>),
+                cudaMemcpyDeviceToDevice, stream));
+            mixed_broken = true;
+            break;
+          }
+          cast_to_64(mixed_ws.r, r, elems);
+          first_chunk = false;
+        }
+        checkCudaErrors(cudaStreamSynchronize(stream));
+      } else {
       for (int loop = 0; loop < max_iter; ++loop) {
         std::vector<std::complex<T> > rho, norm2;
         batch_dot_two_host<T>(ws.partials0, ws.partials1, ws.result0,
@@ -2536,6 +3280,7 @@ void run_clover_bistabcg_multi_rhs(
         for (int b = 0; b < B; ++b) {
           if (active[b]) iterations[b] = loop + 1;
         }
+      }
       }
     }
     // Reconstruct complement half and publish the planar output layout.

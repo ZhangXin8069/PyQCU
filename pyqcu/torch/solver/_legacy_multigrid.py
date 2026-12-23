@@ -1373,6 +1373,12 @@ class LegacyMultigrid:
             self._cycle_stats["full_relative_residual"] = (
                 r_origin_norm / max(b_origin_norm, 1e-30))
             x = x_origin.clone()
+        else:
+            r_origin = b - matvec(x)
+            r_origin_norm, b_origin_norm = norm_many((r_origin, b))
+            self._cycle_stats["full_residual_norm"] = r_origin_norm
+            self._cycle_stats["full_relative_residual"] = (
+                r_origin_norm / max(b_origin_norm, 1e-30))
         return x
 
     def _fgmres_cycle(self, b: torch.Tensor, matvec, b_origin,
@@ -1424,6 +1430,12 @@ class LegacyMultigrid:
             self._cycle_stats["full_relative_residual"] = (
                 r_origin_norm / max(b_origin_norm, 1e-30))
             x = x_origin.clone()
+        else:
+            r_origin = b - matvec(x)
+            r_origin_norm, b_origin_norm = norm_many((r_origin, b))
+            self._cycle_stats["full_residual_norm"] = r_origin_norm
+            self._cycle_stats["full_relative_residual"] = (
+                r_origin_norm / max(b_origin_norm, 1e-30))
         return x
 
     def _cycle_absolute_tolerance_reference(self, level: int = 0) -> torch.Tensor:

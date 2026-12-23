@@ -49,12 +49,55 @@ def _load_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _parse_quda() -> dict:
-    path = REPO / "refer/huzc/runs/huzc_L32_quda_mrhs1_tuned_040.log"
+def _parse_quda(filename: str = "huzc_L32_quda_mrhs1_tuned_040.log") -> dict:
+    path = REPO / "refer/huzc/runs" / filename
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("QUDA_REF_TIMING_SUMMARY "):
             return json.loads(line[len("QUDA_REF_TIMING_SUMMARY "):])
     raise RuntimeError(f"no QUDA_REF_TIMING_SUMMARY in {path}")
+
+
+def _parse_bi_convergence(filename: str) -> dict:
+    import re
+    path = REPO / "refer/huzc/runs" / filename
+    pat = re.compile(
+        r"BiCGstab: Convergence at (\d+) iterations, n = (\d+), "
+        r"L2 relative residual: iterated = ([0-9.eE+-]+), "
+        r"true = ([0-9.eE+-]+)")
+    slices: dict[int, list[tuple[int, float]]] = {}
+    current: list[tuple[int, float]] = []
+    warmup: list[tuple[int, float]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = pat.search(line)
+        if match:
+            current.append((int(match.group(1)), float(match.group(4))))
+            continue
+        if "QUDA_REF_STAGE_TIMING stage=quda_tuning_warmup[" in line:
+            warmup, current = current, []
+        elif "QUDA_REF_STAGE_TIMING stage=quda_invert[tsrc=" in line:
+            tsrc = int(re.search(r"tsrc=(\d+)", line).group(1))
+            slices[tsrc] = current
+            current = []
+    rows = [row for values in slices.values() for row in values]
+    if not rows:
+        raise RuntimeError(f"no BiCGstab convergence rows in {path}")
+    iterations = [row[0] for row in rows]
+    residuals = [row[1] for row in rows]
+    import statistics
+    return {
+        "slices": {str(key): {
+            "iterations_min": min(r[0] for r in value),
+            "iterations_max": max(r[0] for r in value),
+            "iterations_mean": statistics.mean(r[0] for r in value),
+            "residual_min": min(r[1] for r in value),
+            "residual_max": max(r[1] for r in value),
+        } for key, value in slices.items()},
+        "iterations_min": min(iterations),
+        "iterations_max": max(iterations),
+        "iterations_mean": statistics.mean(iterations),
+        "residual_min": min(residuals),
+        "residual_max": max(residuals),
+    }
 
 
 def _sheet(ws, title: str, subtitle: str, *, merge_cols: int = 12):
@@ -174,10 +217,55 @@ def _add_bar(target_ws, data_ws, title: str, cat_ref: Reference,
     return chart
 
 
+
+def _load_quda_sweep() -> list[dict]:
+    """Load completed QUDA L32 MG/BiCG config-sweep benchmark reports."""
+    sweep_dir = L32 / "quda_mg_sweep_040"
+    rows: list[dict] = []
+    if not sweep_dir.is_dir():
+        return rows
+    for path in sorted(sweep_dir.glob("*.json")):
+        payload = _load_json(path)
+        cfg = payload.get("config", {}) or {}
+        ranks = (payload.get("mpi") or {}).get("ranks") or []
+        contract = (ranks[0].get("parameter_contract") or {}) if ranks else {}
+        phases = payload.get("phases", {}) or {}
+        steady = ((phases.get("steady") or {}).get("distributed_wall") or {})
+        warm = ((phases.get("warmups") or {}).get("distributed_wall") or {})
+        setup = ((phases.get("gauge_load_setup") or {}).get("median_seconds"))
+        samples = (phases.get("steady") or {}).get("samples") or []
+        first = samples[0] if samples else {}
+        controls = contract.get("mg_controls") or {}
+        rows.append({
+            "tag": path.stem,
+            "status": payload.get("status"),
+            "solver": cfg.get("solver") or contract.get("solver"),
+            "levels": cfg.get("levels") or contract.get("levels"),
+            "nvec": cfg.get("nvec_requested") or contract.get("nvec_requested"),
+            "mg_block": cfg.get("mg_block") or contract.get("mg_block"),
+            "nu_pre": controls.get("nu_pre_requested"),
+            "nu_post": controls.get("nu_post_requested"),
+            "smoother": controls.get("smoother_requested", "auto"),
+            "sloppy": cfg.get("cuda_sloppy_precision") or contract.get("cuda_sloppy_precision"),
+            "setup_s": setup,
+            "warmup_s": warm.get("median_seconds"),
+            "steady_s": steady.get("median_seconds"),
+            "steady_mad_s": steady.get("mad_seconds"),
+            "iterations": (first.get("iterations_by_rank") or [None])[0],
+            "true_res_max": first.get("true_res_max"),
+            "tuning": (payload.get("tuning") or {}).get("enabled"),
+            "report": str(path.relative_to(REPO)),
+        })
+    return rows
+
+
 def _prepare():
     summary = _load_json(L32 / "l32_prod_040_qcu_summary.json")
     tune = _load_json(L32 / "qcu_tune_040.json")
     quda = _parse_quda()
+    quda_bicg = _parse_quda("huzc_L32_quda_bicg_mixed_m6_040.log")
+    quda_bicg_stats = _parse_bi_convergence(
+        "huzc_L32_quda_bicg_mixed_m6_040.log")
     comparisons = {p.name: _load_json(p)
                    for p in sorted(L32.glob("compare_*.json"))}
     tune_row = next(iter(tune["rows"].values()))
@@ -212,15 +300,25 @@ def _prepare():
             cpu_status="PASS", host_rss_gib=2.22, native_multi_rhs=False,
             mode="single_source_fallback", gate_disabled_lines=0,
             note="default mixed precision BiCGStab (hard convention)"),
+        "quda_bicg_mixed": dict(
+            label="QUDA mixed BiCGStab", job="76337374", elapsed="00:05:34",
+            elapsed_s=334,
+            config="QUDA BiCGStab mixed precision (--solver bicgstab --sloppy-precision single --mrhs 6), tuning on",
+            cpu_rel_l2=c["compare_quda_bicg_mixed_m6_vs_qcu_best_mg_040.json"]["rows"][0]["relative_l2"],
+            cpu_rel_inf=c["compare_quda_bicg_mixed_m6_vs_qcu_best_mg_040.json"]["rows"][0]["relative_inf"],
+            cpu_status="PASS", host_rss_gib=round(3725072 * 1024 / (1024 ** 3), 4),
+            native_multi_rhs=None, mode="QUDA --mrhs 6 (2x6 per tslice)",
+            gate_disabled_lines=0,
+            note="new measured QUDA arm; 48 src, same L32 4-DCU protocol"),
         "quda_tuned_mg": dict(
-            label="QUDA tuned MG", job="76314875", elapsed="00:20:48",
+            label="QUDA MG n6/post8/mrhs1", job="76314875", elapsed="00:20:48",
             elapsed_s=1248,
             config="QUDA reference MG, nvec=6, mg-block 2x2x2x2, nu_pre=0, nu_post=8, tuning on, --mrhs 1",
             cpu_rel_l2=None, cpu_rel_inf=None, cpu_status="reference",
             host_rss_gib=round(3794336 * 1024 / (1024 ** 3), 4),
             native_multi_rhs=None, mode="QUDA --mrhs 1",
             gate_disabled_lines=0,
-            note="QUDA stage sum includes pyquda_init; reported total 1212.810 s"),
+            note="old single reference MG config; not established best; QUDA stage sum includes pyquda_init; reported total 1212.810 s"),
     }
     arms = {}
     for key in ("default_mg", "best_mg", "mixed_bicgstab"):
@@ -251,12 +349,28 @@ def _prepare():
         residual_note="true residual (task book §2.6)",
     )
     arms["quda_tuned_mg"] = a
+    invert_b = [x["seconds"] for x in quda_bicg["stages"]
+                if x["stage"].startswith("quda_invert")]
+    b = dict(meta["quda_bicg_mixed"])
+    b.update(
+        stages={x["stage"]: x["seconds"] for x in quda_bicg["stages"]},
+        total_seconds=quda_bicg["total_seconds"],
+        solve_seconds=sum(invert_b), solve_slices=invert_b,
+        iterations_min=quda_bicg_stats["iterations_min"],
+        iterations_max=quda_bicg_stats["iterations_max"],
+        iterations_mean=quda_bicg_stats["iterations_mean"],
+        residual_min=quda_bicg_stats["residual_min"],
+        residual_max=quda_bicg_stats["residual_max"],
+        iterations_note="BiCGStab iterations per source (48 rows)",
+        residual_note="true residual from BiCGStab convergence lines",
+    )
+    arms["quda_bicg_mixed"] = b
     return arms, samples, winner, comparisons
 
 
 def _stage_categories(key: str, arm: dict) -> list[float]:
     st = arm["stages"]
-    if key == "quda_tuned_mg":
+    if key.startswith("quda_"):
         gauge = sum(st.get(k, 0.0) for k in
                     ("gauge_load", "stout_smear", "gamma_phase_setup"))
         setup = (st.get("pyquda_init", 0.0) + st.get("dirac_create", 0.0)
@@ -285,7 +399,8 @@ def _build():
     arms, samples, winner, comparisons = _prepare()
     order = [("default_mg", "Default MG"), ("best_mg", "Best MG"),
              ("mixed_bicgstab", "Mixed BiCGStab"),
-             ("quda_tuned_mg", "QUDA tuned MG")]
+             ("quda_bicg_mixed", "QUDA mixed BiCGStab"),
+             ("quda_tuned_mg", "QUDA MG n6/post8/mrhs1")]
     wb = Workbook()
 
     # 00_README
@@ -294,18 +409,21 @@ def _build():
     _sheet(ws, "PyQCU latest L32 production 4-rank measurements (2026-12-22)",
            "Consolidated workbook: 01_Dashboard contains all 9 charts and KPI/ratio tables together; supporting sheets hold exact values, config, job ledger and evidence. Times in seconds unless noted. Source evidence: logs/v20261222.txt §2.6 and data/refer_runs/huzc/L32/.")
     reader = [
-        ("Scope", "Latest available L32 production 4-rank run (0.4.0 kernel library 54e5f81d…); 0.5.1/0.5.2 releases only ran L8 quick/release gates and did not rerun L32."),
+        ("Scope", "Latest available L32 production 4-rank run on stab85/0.5.2 checkout (QCU kernel library 54e5f81d…; QUDA lib 0ef07a60…); 0.5.1/0.5.2 releases only ran L8 quick/release gates and did not rerun L32."),
         ("Lattice / grid", "32 x 32 x 32 x 64, grid 1 1 1 4 (local 32 x 32 x 32 x 16)"),
         ("Resources", "1 node / 4 tasks x 4 CPU / 4 DCU per job"),
         ("Gauge input", "LIME cfg11000 beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime (mass -0.277, csw 1.160920226, t-boundary -1)"),
         ("Precision / flags", "complex128; QCU c128 + PYQCU_MG_COARSE_C64=1 + PYQCU_MG_FINE64=1; in-run no MG cache; mixed-precision BiCGStab uses PYQCU_CLOVER_BISTABCG_MIXED=1"),
         ("Sources / tolerance", "t-list 0 16 32 48 = 48 sources; solver target 5e-9; acceptance gate 1e-8"),
-        ("Key result", "Pure solve: best MG 166.915 s vs QUDA invert 697.550 s = 4.18x; default MG 187.456 s = 3.72x; mixed BiCGStab 475.194 s = 1.47x"),
-        ("Workbook sheets", "01_Dashboard (KPI + ratio + all 9 charts), 02_Summary, 03_Solve_Slices, 04_Stage_Breakdown, 05_Iterations_Residual, 06_Tune_Candidates, 07_Memory, 08_CPU_Accuracy, 09_Config, 10_Job_Ledger, 11_Evidence_Notes, 12_Chart_Data"),
+        ("Key result", "Pure solve: QCU best MG 166.915 s vs QUDA mixed BiCGStab 179.218 s = 0.931x (QCU 1.07x faster); QCU default MG 187.456 s vs 179.218 s = 1.046x (QUDA 1.05x faster); QCU mixed BiCGStab 475.194 s vs 179.218 s = 2.652x; old single QUDA MG reference 697.550 s is 3.89x slower than QUDA mixed BiCGStab and is not established as best MG config"),
+        ("Workbook sheets", "01_Dashboard (KPI + ratio + all 9 charts), 02_Summary, 03_Solve_Slices, 04_Stage_Breakdown, 05_Iterations_Residual, 06_Tune_Candidates, 07_Memory, 08_CPU_Accuracy, 09_Config, 10_Job_Ledger, 11_Evidence_Notes, 12_Chart_Data, 13_QUDA_MG_Sweep"),
         ("Caveat 1", "Reference QCU driver did not set PYQCU_MG_NV_INNER_ATOL and used dof 12 20, so mrhs_init is 168-172 s; task book §2.3 10.8 s in-run setup uses a different production config (dof 12 16 + nv-solve-atol 2e-1), not directly comparable."),
-        ("Caveat 2", "QUDA --mrhs 1 was measured; mrhs>1 was not attempted. QUDA tuning enabled (QUDA_ENABLE_TUNING=1, 259-line tunecache sha256 646bd9fc…)."),
-        ("Caveat 3", "QUDA stage sum (1223.492 s, including pyquda_init) differs from reported total 1212.810 s; summary uses reported total, breakdown uses raw stages."),
+        ("Caveat 2", "QUDA mixed BiCGStab uses --mrhs 6 with QUDA_ENABLE_TUNING=1 (293-line tunecache sha256 c25c458f…); old QUDA MG reference used --mrhs 1 and 259-line tunecache sha256 646bd9fc…. QUDA MG mrhs>1 not attempted."),
+        ("Caveat 3", "QUDA raw stage sums include pyquda_init and differ from reported totals (old MG: raw 1223.492 s vs total 1212.810 s; mixed BiCGStab: raw 309.945 s vs total 304.273 s); summary uses reported total, breakdown uses raw stages."),
+        ("Correction", "2026-12-22 user correction: the first workbook omitted QUDA mixed BiCGStab and treated one un-compared QUDA MG reference (n6/post8/mrhs1) as tuned best; both are corrected here. Full matrix (wall/point/laplace-eigen × L24/L32/L48 × default MG/best MG/mixed BiCGStab × QUDA/QCU + QCU mrhs_batch 1/4/8/12) is tracked in task book §27.4."),
         ("Evidence source", "logs/v20261222.txt §2.6; data/refer_runs/huzc/L32/; refer/huzc/runs/huzc_L32_*_040.log"),
+        ("Clean peak memory", "Every arm ran in its own isolated job (1 node / 4 DCU, no concurrent job, fresh process); QCU clean peak used = device_total - min_free from PYQCU_REF_MEM; QUDA device memory used from QUDA memory report (MiB/rank). See 07_Memory."),
+        ("QUDA MG sweep", "Single-source tuned sweep: n6/post16 fastest 15.059 s / 142 it vs baseline n6/post8 18.864 s / 286 it; post12 16.535 s; post20 18.746 s; pre1post8 19.232 s; MR 21.161 s; post4 28.092 s; CG rejected (non-Hermitian); see 13_QUDA_MG_Sweep."),
         ("Generated", "2026-12-22 via refer/huzc/make_l32_workbook.py"),
     ]
     _table(ws, 4, ["item", "value"], [list(x) for x in reader],
@@ -336,15 +454,15 @@ def _build():
     s = {k: arms[k]["solve_seconds"] for k, _ in order}
     t = {k: arms[k]["total_seconds"] for k, _ in order}
     ratio_rows = [
-        ["QUDA / Default MG (solve)", round(s["quda_tuned_mg"], 3),
+        ["QUDA mixed / Default MG (solve)", round(s["quda_bicg_mixed"], 3),
          round(s["default_mg"], 3),
-         round(s["quda_tuned_mg"] / s["default_mg"], 4)],
-        ["QUDA / Best MG (solve)", round(s["quda_tuned_mg"], 3),
+         round(s["quda_bicg_mixed"] / s["default_mg"], 4)],
+        ["QUDA mixed / Best MG (solve)", round(s["quda_bicg_mixed"], 3),
          round(s["best_mg"], 3),
-         round(s["quda_tuned_mg"] / s["best_mg"], 4)],
-        ["QUDA / Mixed BiCGStab (solve)", round(s["quda_tuned_mg"], 3),
+         round(s["quda_bicg_mixed"] / s["best_mg"], 4)],
+        ["QUDA mixed / Mixed BiCGStab (solve)", round(s["quda_bicg_mixed"], 3),
          round(s["mixed_bicgstab"], 3),
-         round(s["quda_tuned_mg"] / s["mixed_bicgstab"], 4)],
+         round(s["quda_bicg_mixed"] / s["mixed_bicgstab"], 4)],
         ["Mixed BiCGStab / Default MG (solve)", round(s["mixed_bicgstab"], 3),
          round(s["default_mg"], 3),
          round(s["mixed_bicgstab"] / s["default_mg"], 4)],
@@ -354,15 +472,15 @@ def _build():
         ["Best MG / Default MG (solve)", round(s["default_mg"], 3),
          round(s["best_mg"], 3),
          round(s["default_mg"] / s["best_mg"], 4)],
-        ["QUDA / Default MG (total stage)", round(t["quda_tuned_mg"], 3),
+        ["QUDA mixed / Default MG (total stage)", round(t["quda_bicg_mixed"], 3),
          round(t["default_mg"], 3),
-         round(t["quda_tuned_mg"] / t["default_mg"], 4)],
-        ["QUDA / Best MG (total stage)", round(t["quda_tuned_mg"], 3),
+         round(t["quda_bicg_mixed"] / t["default_mg"], 4)],
+        ["QUDA mixed / Best MG (total stage)", round(t["quda_bicg_mixed"], 3),
          round(t["best_mg"], 3),
-         round(t["quda_tuned_mg"] / t["best_mg"], 4)],
-        ["QUDA / Mixed BiCGStab (total stage)", round(t["quda_tuned_mg"], 3),
+         round(t["quda_bicg_mixed"] / t["best_mg"], 4)],
+        ["QUDA mixed / Mixed BiCGStab (total stage)", round(t["quda_bicg_mixed"], 3),
          round(t["mixed_bicgstab"], 3),
-         round(t["quda_tuned_mg"] / t["mixed_bicgstab"], 4)],
+         round(t["quda_bicg_mixed"] / t["mixed_bicgstab"], 4)],
     ]
     ratio_end = _table(dws, kpi_end,
                        ["comparison", "numerator (s)", "denominator (s)",
@@ -453,7 +571,7 @@ def _build():
     # 05_Iterations_Residual
     ws = wb.create_sheet("05_Iterations_Residual")
     _sheet(ws, "Iterations and independent true residual",
-           "QCU iterations/residuals from per-source last_report rows in l32_prod_040_qcu_summary.json; QUDA values from task book §2.6. Acceptance gate 1e-8; gate disabled lines = 0 for all QCU arms.")
+           "QCU iterations/residuals from per-source last_report rows in l32_prod_040_qcu_summary.json; QUDA MG ref from task book §2.6 and QUDA mixed BiCGStab parsed from its convergence log. Acceptance gate 1e-8; gate disabled lines = 0 for all QCU arms.")
     ir_rows = []
     for key, label in order:
         a = arms[key]
@@ -495,17 +613,19 @@ def _build():
 
     # 07_Memory
     ws = wb.create_sheet("07_Memory")
-    _sheet(ws, "Device and host memory",
-           "QCU device total/min_free from l32_prod_040_qcu_summary.json; used = total - min_free. Host MaxRSS for QCU from task book §2.6 (GiB); QUDA device used 3977.4 MiB/rank and host step MaxRSS 3,794,336 K.")
+    _sheet(ws, "Device and host memory (clean peak)",
+           "Clean isolated-job peak: QCU device total/min_free from l32_prod_040_qcu_summary.json, clean peak used = total - min_free (fresh process, no concurrent job); QUDA device memory used 3977.4 MiB/rank (old MG) / 4349.8 MiB/rank (mixed BiCGStab), host step MaxRSS 3,794,336 K / 3,725,072 K.")
     mem_rows = []
     for key, label in order:
         a = arms[key]
-        if key == "quda_tuned_mg":
+        if key.startswith("quda_"):
+            dev_mib = 4349.8 if key == "quda_bicg_mixed" else 3977.4
+            rss_k = 3725072 if key == "quda_bicg_mixed" else 3794336
             mem_rows.append([
-                label, "", "", "", "", "", "", 3977.4,
-                round(3977.4 / 1024.0, 4),
-                round(3794336 * 1024 / (1024 ** 3), 4),
-                "QUDA device memory used = 3977.4 MiB/rank; host step MaxRSS = 3,794,336 K",
+                label, "", "", "", "", "", "", dev_mib,
+                round(dev_mib / 1024.0, 4),
+                round(rss_k * 1024 / (1024 ** 3), 4),
+                f"QUDA device memory used = {dev_mib} MiB/rank; host step MaxRSS = {rss_k:,} K",
             ])
         else:
             total = a["mem_total"]; free = a["mem_min_free"]
@@ -532,10 +652,17 @@ def _build():
     _sheet(ws, "CPU solution comparisons and independent residual gates",
            "CPU-only NumPy comparisons from compare_*.json (rtol=1e-4); global solution shape [16,4,4,64,64]. QUDA is reference for cross-arm checks; best vs default and mixed vs default are QCU internal checks.")
     pair_map = [
-        ("compare_quda_vs_qcu_default_mg_040.json", "QUDA vs Default MG"),
-        ("compare_quda_vs_qcu_best_mg_040.json", "QUDA vs Best MG"),
+        ("compare_quda_bicg_mixed_m6_vs_qcu_best_mg_040.json",
+         "QUDA mixed BiCGStab vs Best MG"),
+        ("compare_quda_bicg_mixed_m6_vs_qcu_default_mg_040.json",
+         "QUDA mixed BiCGStab vs Default MG"),
+        ("compare_quda_bicg_mixed_m6_vs_qcu_bicg_mixed_040.json",
+         "QUDA mixed BiCGStab vs Mixed BiCGStab"),
+        ("compare_quda_vs_qcu_default_mg_040.json",
+         "QUDA MG ref vs Default MG"),
+        ("compare_quda_vs_qcu_best_mg_040.json", "QUDA MG ref vs Best MG"),
         ("compare_quda_vs_qcu_bicg_mixed_b1_040.json",
-         "QUDA vs Mixed BiCGStab"),
+         "QUDA MG ref vs Mixed BiCGStab"),
         ("compare_qcu_best_vs_default.json", "Best MG vs Default MG"),
         ("compare_qcu_mixed_vs_default.json", "Mixed BiCGStab vs Default MG"),
     ]
@@ -555,9 +682,9 @@ def _build():
     # 09_Config
     ws = wb.create_sheet("09_Config")
     _sheet(ws, "Unified configuration identity",
-           "All four arms share lattice, process grid, resources, gauge input, mass/CSW, boundary, precision, source count and tolerance protocol.")
+           "All five arms share lattice, process grid, resources, gauge input, mass/CSW, boundary, precision, source count and tolerance protocol.")
     cfg = [
-        ("Scope", "L32 production 4-rank; latest measured 0.4.0 kernel library 54e5f81d…"),
+        ("Scope", "L32 production 4-rank; latest measured QCU kernel library 54e5f81d… (stab85 当前库；QCu 0.5.x release did not rerun L32)"),
         ("Lattice", "32 x 32 x 32 x 64"),
         ("Grid / local", "1 1 1 4 / 32 x 32 x 32 x 16"),
         ("MPI ranks / devices", "4 tasks x 4 CPU, 4 DCU (1 node)"),
@@ -572,7 +699,8 @@ def _build():
         ("Default MG", "solver=multigrid levels=2 dof=(12,20) mg_grid=(4,4,4,4) nv_iters=3 nv_tol=1e-2 restart=5 coarse_max_iter=8 coarse_tol_factor=1e9 outer=fgmres smoother=mr mu_pre=0 mu_post=20 max_iter=5000"),
         ("Best MG", "same as default MG, tune winner fgmres-mu10 (mu_post=10) applied; tune budget 600, repeat 1"),
         ("Mixed BiCGStab", "standalone Clover BiCGStab solver=bicgstab levels=1 batch=1; mixed precision"),
-        ("QUDA tuned MG", "QUDA reference MG levels=2 mg-block 2 2 2 2 nvec=6 nu_pre=0 nu_post=8; QUDA_ENABLE_TUNING=1; tunecache 259 lines sha256 646bd9fcbe476fad5e81dc5f7929369d293b58cb98fa6de1be7473c6a5b1bfdf; --mrhs 1"),
+        ("QUDA mixed BiCGStab", "QUDA --solver bicgstab --sloppy-precision single --mrhs 6 (2x6 per tslice); levels=2 unused for solver; tuning on; tunecache bicg_040 293 lines sha256 c25c458fe507ef455fdff0c768638e3b8228cb7ed6fb98d2bd38a56d8bb388d7"),
+        ("QUDA tuned MG (old ref)", "QUDA reference MG levels=2 mg-block 2 2 2 2 nvec=6 nu_pre=0 nu_post=8; QUDA_ENABLE_TUNING=1; tunecache 259 lines sha256 646bd9fcbe476fad5e81dc5f7929369d293b58cb98fa6de1be7473c6a5b1bfdf; --mrhs 1; not established best"),
         ("Drivers", "refer/huzc/runs/main_pion_C2-qcu.py and main_pion_C2-quda.py"),
         ("QUDA device / host", "Z100SM (DCU, DTK 25.04.2); host c10r3n01 for QUDA log"),
         ("Reference caveat", "Reference driver did not set PYQCU_MG_NV_INNER_ATOL (inner atol = nv_tol 1e-2) and used dof 12 20; mrhs_init 168-172 s; task book §2.3 in-run setup 10.8 s uses a different production config (dof 12 16 + nv-solve-atol 2e-1)."),
@@ -583,7 +711,7 @@ def _build():
     # 10_Job_Ledger
     ws = wb.create_sheet("10_Job_Ledger")
     _sheet(ws, "Job ledger and evidence paths",
-           "Slurm accounting verified on 2026-12-22: all four jobs COMPLETED, 1 node / 4 tasks / 4 CPU / 4 DCU, Elapsed 00:06:58 / 00:08:19 / 00:08:24 / 00:20:48.")
+           "Slurm accounting verified on 2026-12-22: original four jobs plus QUDA mixed BiCGStab job all COMPLETED, 1 node / 4 tasks / 4 CPU / 4 DCU, Elapsed 00:06:58 / 00:08:19 / 00:08:24 / 00:20:48 / 00:05:34.")
     job_rows = [
         ["76313192", "Default MG", "00:06:58", 418,
          "refer/huzc/runs/huzc_L32_qcu_default_mg_040.log",
@@ -597,10 +725,14 @@ def _build():
          "refer/huzc/runs/huzc_L32_qcu_bicg_mixed_b1_040.log",
          "data/refer_runs/huzc/L32/qcu_bicg_mixed_b1_040/",
          "PYQCU_CLOVER_BISTABCG_MIXED=1, levels=1, batch=1"],
-        ["76314875", "QUDA tuned MG", "00:20:48", 1248,
+        ["76337374", "QUDA mixed BiCGStab", "00:05:34", 334,
+         "refer/huzc/runs/huzc_L32_quda_bicg_mixed_m6_040.log",
+         "data/refer_runs/huzc/L32/quda_bicg_mixed_m6_040/",
+         "QUDA_ENABLE_TUNING=1; --solver bicgstab --sloppy-precision single --mrhs 6; tunecache data/refer_runs/huzc/L32/quda_tunecache_bicg_040/"],
+        ["76314875", "QUDA MG n6/post8/mrhs1", "00:20:48", 1248,
          "refer/huzc/runs/huzc_L32_quda_mrhs1_tuned_040.log",
          "data/refer_runs/huzc/L32/quda_mrhs1_tuned_040/",
-         "QUDA_ENABLE_TUNING=1; tunecache data/refer_runs/huzc/L32/quda_tunecache_040/; --mrhs 1"],
+         "QUDA_ENABLE_TUNING=1; tunecache data/refer_runs/huzc/L32/quda_tunecache_040/; --mrhs 1; single un-compared reference"],
     ]
     _table(ws, 4, ["job_id", "arm", "Elapsed", "Elapsed (s)", "log",
                    "output dir", "note"], job_rows,
@@ -615,14 +747,15 @@ def _build():
         ("Task book", "logs/v20261222.txt §2.6 (authoritative narrative and job ledger)"),
         ("Source JSON", "data/refer_runs/huzc/L32/l32_prod_040_qcu_summary.json (sha256 64bf8daf2b31db3b0ec77157215a9e566eca262c6c8b373607b167991673d6b7)"),
         ("Tune JSON", "data/refer_runs/huzc/L32/qcu_tune_040.json (sha256 d13f423b1cd501af7517ad3e6f4b31d0803025913eca6fb6580738bed9464aa6)"),
-        ("QUDA tunecache", "data/refer_runs/huzc/L32/quda_tunecache_040/tunecache.tsv (259 lines, sha256 646bd9fcbe476fad5e81dc5f7929369d293b58cb98fa6de1be7473c6a5b1bfdf)"),
-        ("CPU compare", "data/refer_runs/huzc/L32/compare_*.json (5 files; rtol 1e-4; all PASS)"),
-        ("QUDA log", "refer/huzc/runs/huzc_L32_quda_mrhs1_tuned_040.log (QUDA_REF_TIMING_SUMMARY parsed; Device memory used 3977.4 MiB)"),
+        ("QUDA tunecache (mixed)", "data/refer_runs/huzc/L32/quda_tunecache_bicg_040/tunecache.tsv (293 lines, sha256 c25c458fe507ef455fdff0c768638e3b8228cb7ed6fb98d2bd38a56d8bb388d7)"),
+        ("QUDA tunecache (MG old)", "data/refer_runs/huzc/L32/quda_tunecache_040/tunecache.tsv (259 lines, sha256 646bd9fcbe476fad5e81dc5f7929369d293b58cb98fa6de1be7473c6a5b1bfdf)"),
+        ("CPU compare", "data/refer_runs/huzc/L32/compare_*.json (8 files; rtol 1e-4; all PASS)"),
+        ("QUDA logs", "refer/huzc/runs/huzc_L32_quda_mrhs1_tuned_040.log (old MG ref, device 3977.4 MiB) and refer/huzc/runs/huzc_L32_quda_bicg_mixed_m6_040.log (mixed BiCGStab, device 4349.8 MiB)"),
         ("QCU logs", "refer/huzc/runs/huzc_L32_qcu_default_mg_040.log, huzc_L32_qcu_best_mg_040.log, huzc_L32_qcu_bicg_mixed_b1_040.log"),
-        ("Outputs", "data/refer_runs/huzc/L32/{qcu_default_mg_040,qcu_best_mg_040,qcu_bicg_mixed_b1_040,quda_mrhs1_tuned_040}/ (pickle shape (16,4,4,64,64))"),
+        ("Outputs", "data/refer_runs/huzc/L32/{qcu_default_mg_040,qcu_best_mg_040,qcu_bicg_mixed_b1_040,quda_mrhs1_tuned_040,quda_bicg_mixed_m6_040}/ (pickle shape (16,4,4,64,64))"),
         ("Gate checks", "QCU all arms: gate_disabled_lines=0; MG native_multi_rhs_kernel=True; mixed mode single_source_fallback / native_multi_rhs_kernel=False; all independent residual maxima <= 1e-8"),
-        ("CPU identity", "CPU comparison PASS vs QUDA: default rel_l2 5.040305e-8, best 5.521663e-8, mixed 5.471331e-8; best vs default 8.013460e-9; mixed vs default 1.777602e-8"),
-        ("Not measured", "L32 on 0.5.1/0.5.2 kernels; QUDA --mrhs>1; L32 with 0.5.x release binary. Do not extend these numbers to those configurations."),
+        ("CPU identity", "New QUDA mixed BiCGStab vs QCU: best-MG rel_l2 1.253374e-8 / rel_inf 9.477401e-9; default-MG 1.431876e-8 / 1.470437e-8; mixed 2.180920e-8 / 2.011671e-8. Old QUDA MG ref vs QCU: default 5.040305e-8, best 5.521663e-8, mixed 5.471331e-8; best vs default 8.013460e-9; mixed vs default 1.777602e-8."),
+        ("Not measured", "L32 on 0.5.1/0.5.2 kernels; QUDA MG --mrhs>1; full matrix §27.4 cells (wall/point/laplace-eigen x L24/L32/L48 x 3 solvers x QUDA/QCU, QCU batch 1/4/8/12). Do not extend these numbers to those configurations."),
         ("Related non-L32", "Refer/runs L8 (8,16,16,16, grid 1 2 2 1) quick examples and L24/L48 rows belong to other configurations/task books."),
     ]
     _table(ws, 4, ["item", "value"], [list(x) for x in evidence],
@@ -638,8 +771,12 @@ def _build():
     chart_rows = []
     for key, label in order:
         a = arms[key]
-        mem = (3977.4 / 1024.0 if key == "quda_tuned_mg"
-               else (a["mem_total"] - a["mem_min_free"]) / (1024 ** 3))
+        if key == "quda_bicg_mixed":
+            mem = 4349.8 / 1024.0
+        elif key == "quda_tuned_mg":
+            mem = 3977.4 / 1024.0
+        else:
+            mem = (a["mem_total"] - a["mem_min_free"]) / (1024 ** 3)
         chart_rows.append([
             label, round(a["solve_seconds"], 6),
             round(a["total_seconds"], 6), a["iterations_mean"],
@@ -656,13 +793,13 @@ def _build():
     ratio_hdr = r
     ratio_first = r + 1
     ratio_rows = [
-        ["Default MG", round(s["quda_tuned_mg"] / s["default_mg"], 4),
-         round(t["quda_tuned_mg"] / t["default_mg"], 4)],
-        ["Best MG", round(s["quda_tuned_mg"] / s["best_mg"], 4),
-         round(t["quda_tuned_mg"] / t["best_mg"], 4)],
+        ["Default MG", round(s["quda_bicg_mixed"] / s["default_mg"], 4),
+         round(t["quda_bicg_mixed"] / t["default_mg"], 4)],
+        ["Best MG", round(s["quda_bicg_mixed"] / s["best_mg"], 4),
+         round(t["quda_bicg_mixed"] / t["best_mg"], 4)],
         ["Mixed BiCGStab",
-         round(s["quda_tuned_mg"] / s["mixed_bicgstab"], 4),
-         round(t["quda_tuned_mg"] / t["mixed_bicgstab"], 4)],
+         round(s["quda_bicg_mixed"] / s["mixed_bicgstab"], 4),
+         round(t["quda_bicg_mixed"] / t["mixed_bicgstab"], 4)],
     ]
     r = _table(cws, ratio_hdr, ["arm", "QUDA/QCU solve ratio",
                                 "QUDA/QCU total ratio"], ratio_rows,
@@ -698,11 +835,11 @@ def _build():
 
     # Dashboard charts: all 9 together (2 columns x 5 rows)
     cat_main = Reference(cws, min_col=1, min_row=main_first,
-                         max_row=main_first + 3)
+                         max_row=main_first + len(order) - 1)
     cat_ratio = Reference(cws, min_col=1, min_row=ratio_first,
                           max_row=ratio_first + 2)
     cat_stage = Reference(cws, min_col=1, min_row=stage_first,
-                          max_row=stage_first + 3)
+                          max_row=stage_first + len(order) - 1)
     cat_tune = Reference(cws, min_col=1, min_row=tune_first,
                          max_row=tune_first + len(tune_rows) - 1)
     row1, row2, row3, row4, row5 = 22, 40, 58, 76, 94
@@ -712,9 +849,9 @@ def _build():
     _add_bar(dws, cws, "2. Total stage time (48 sources)",
              cat_main, main_hdr, main_first, [3], f"H{row1}",
              y_title="seconds", labels=True)
-    _add_bar(dws, cws, "3. Speedup ratio QUDA / PyQCU (>1 = PyQCU faster)",
+    _add_bar(dws, cws, "3. Speedup ratio QUDA mixed / PyQCU (>1 = PyQCU faster)",
              cat_ratio, ratio_hdr, ratio_first, [2, 3], f"A{row2}",
-             y_title="ratio (QUDA / QCU)", labels=True)
+             y_title="ratio (QUDA mixed / QCU)", labels=True)
     _add_bar(dws, cws, "4. Iterations mean (log scale)",
              cat_main, main_hdr, main_first, [4], f"H{row2}",
              y_title="iterations (log10)", log=True)
@@ -734,6 +871,33 @@ def _build():
              cat_tune, tune_hdr, tune_first, [2], f"A{row5}",
              y_title="median seconds")
 
+    # 13_QUDA_MG_Sweep
+    ws = wb.create_sheet("13_QUDA_MG_Sweep")
+    _sheet(ws, "QUDA L32 MG/BiCG config sweep (single source, tuned)",
+           "benchmark_quda_lime_mpi.py on L32 4-DCU stout 1x0.125 gauge, c128, seed 20261222, warmup 1 / repeat 2, tol 1e-8 / solve-tol 5e-9, max-iter 5000, QUDA_ENABLE_TUNING=1. Reports are raw data/refer_runs/huzc/L32/quda_mg_sweep_040/*.json.")
+    sweep_rows = _load_quda_sweep()
+    if sweep_rows:
+        _table(ws, 4,
+               ["tag", "status", "solver", "levels", "nvec", "mg_block",
+                "nu_pre", "nu_post", "smoother", "sloppy", "setup_s",
+                "warmup_s", "steady_s", "steady_mad_s", "iterations",
+                "true_res_max", "tuning", "report"],
+               [[r["tag"], r["status"], r["solver"], r["levels"], r["nvec"],
+                 str(r["mg_block"]), r["nu_pre"], r["nu_post"],
+                 r["smoother"], r["sloppy"],
+                 round(r["setup_s"], 4) if r["setup_s"] is not None else None,
+                 round(r["warmup_s"], 4) if r["warmup_s"] is not None else None,
+                 round(r["steady_s"], 4) if r["steady_s"] is not None else None,
+                 round(r["steady_mad_s"], 4) if r["steady_mad_s"] is not None else None,
+                 r["iterations"],
+                 f"{r['true_res_max']:.4e}" if r["true_res_max"] is not None else None,
+                 r["tuning"], r["report"]] for r in sweep_rows],
+               widths={1: 26, 2: 9, 3: 10, 4: 8, 5: 8, 6: 14, 7: 8, 8: 9,
+                       9: 12, 10: 26, 11: 10, 12: 10, 13: 10, 14: 12,
+                       15: 10, 16: 15, 17: 9, 18: 50},
+               formats={11: "0.000", 12: "0.000", 13: "0.000", 14: "0.000"})
+    else:
+        ws["A4"] = "No completed sweep reports yet."
     wb.properties.title = "PyQCU L32 latest measurements 2026-12-22"
     wb.properties.creator = "PyQCU benchmark"
     wb.properties.description = (

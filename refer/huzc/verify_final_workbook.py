@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Read back and verify docs/PyQCU_final_measurements_20261223.xlsx."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+REPO = Path(__file__).resolve().parents[2]
+DEFAULT = REPO / "docs" / "PyQCU_final_measurements_20261223.xlsx"
+REQUIRED = [
+    "00_README", "01_Dashboard", "02_Summary_Matrix", "03_Details",
+    "04_Stage_Breakdown", "05_Iterations_Residual", "06_Clean_Memory",
+    "07_CPU_Comparison", "08_Config_Identity", "09_Tune_Evidence",
+    "10_Job_Ledger", "11_Evidence_Notes", "12_Chart_Data",
+    "13_QUDA_QCU_Ratio",
+]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--xlsx", default=str(DEFAULT))
+    args = ap.parse_args()
+    path = Path(args.xlsx)
+    wb = load_workbook(path, data_only=False)
+    missing = [name for name in REQUIRED if name not in wb.sheetnames]
+    rows = {}
+    for name in wb.sheetnames:
+        ws = wb[name]
+        rows[name] = [ws.max_row, ws.max_column, len(ws._charts)]
+    summary_path = REPO / "data/tmp/t7/summary.json"
+    summary_runs = 0
+    if summary_path.exists():
+        summary_runs = len(json.loads(summary_path.read_text()).get("runs", []))
+    failures: list[str] = []
+    if missing:
+        failures.append(f"missing sheets: {missing}")
+    ws_sum = wb["02_Summary_Matrix"]
+    headers = [ws_sum.cell(row=4, column=c).value
+               for c in range(1, ws_sum.max_column + 1)]
+    expected_headers = [
+        "lattice", "backend", "source", "solver", "batch_or_mode", "log",
+        "setup_s", "solve_s", "total_s", "iterations",
+        "max_true_residual", "peak_used_MiB", "gate_events",
+        "setup_plus_solve_s", "residual_gate_formula", "compromise_marker"]
+    if headers[:len(expected_headers)] != expected_headers:
+        failures.append(f"summary headers mismatch: {headers}")
+    summary_rows = ws_sum.max_row - 4
+    if summary_rows != 54:
+        failures.append(f"summary matrix rows {summary_rows} != 54")
+    formula_count = 0
+    compromise_rows = 0
+    for r in range(5, ws_sum.max_row + 1):
+        n = ws_sum.cell(row=r, column=14).value
+        o = ws_sum.cell(row=r, column=15).value
+        marker = ws_sum.cell(row=r, column=16).value
+        if isinstance(n, str) and n.startswith("="):
+            formula_count += 1
+        if isinstance(o, str) and o.startswith("=IF("):
+            formula_count += 1
+        if marker and "temporary compromise" in str(marker):
+            compromise_rows += 1
+    dashboard = wb["01_Dashboard"]
+    chart_count = len(dashboard._charts)
+    if chart_count < 4:
+        failures.append(f"dashboard charts {chart_count} < 4")
+    # Cross-check all 54 summary-matrix cells against raw summary JSON values.
+    sample_checks = 0
+    if summary_path.exists():
+        runs = json.loads(summary_path.read_text()).get("runs", [])
+        detail = wb["03_Details"]
+        detail_logs = {detail.cell(row=r, column=7).value: r
+                       for r in range(5, detail.max_row + 1)}
+        for run in runs:
+            if run.get("log") not in detail_logs:
+                failures.append(f"detail row missing for {run.get('log')}")
+                continue
+            r = detail_logs[run.get("log")]
+            if detail.cell(row=r, column=1).value != run.get("lattice"):
+                failures.append(f"lattice mismatch at {run.get('log')}")
+        by_cell = {}
+        for run in runs:
+            key = (str(run.get("lattice")), str(run.get("backend")),
+                   str(run.get("source")), str(run.get("solver")))
+            by_cell.setdefault(key, []).append(run)
+
+        def _select(key):
+            rows = by_cell.get(key, [])
+            if not rows:
+                return None
+            if key[1] == "qcu":
+                return max(rows, key=lambda r: (
+                    r.get("batch") or 0,
+                    r.get("compromise_source_count") or 0,
+                    1 if r.get("skip_postprocess") else 0))
+            return rows[0]
+
+        def _stage_split(run):
+            stages = {}
+            if run.get("kind") == "quda":
+                for item in (run.get("summary", {}) or {}).get("stages", []) or []:
+                    name = str(item.get("stage", ""))
+                    stages[name] = stages.get(name, 0.0) + float(item.get("seconds", 0.0))
+                solve = sum(v for k, v in stages.items()
+                            if k.startswith(("quda_invert", "quda_solve")))
+                setup = sum(v for k, v in stages.items()
+                            if not k.startswith(("quda_invert", "quda_solve",
+                                                 "propagator_assemble",
+                                                 "contraction", "pickle_save")))
+            else:
+                stages = run.get("stages", {}) or {}
+                setup = float(stages.get("mrhs_init", 0.0) or 0.0)
+                solve = sum(v for k, v in stages.items()
+                            if str(k).startswith("mrhs_solve"))
+            total = float((run.get("summary", {}) or {}).get("total_seconds", 0.0) or 0.0)
+            return setup, solve, total
+
+        for row in ws_sum.iter_rows(min_row=5, max_row=58, values_only=True):
+            lat, be, src, sol, mode, log, setup, solve, total, its, res = row[:11]
+            selected = _select((str(lat), str(be), str(src), str(sol)))
+            if selected is None:
+                if mode != "MISSING":
+                    failures.append(f"cell missing raw run: {lat}/{be}/{src}/{sol}")
+                continue
+            s0, sv, tt = _stage_split(selected)
+            if log != selected.get("log"):
+                failures.append(f"log mismatch {lat}/{be}/{src}/{sol}: {log}")
+            for label, value, ref in (
+                    ("setup", setup, s0), ("solve", solve, sv),
+                    ("total", total, tt),
+                    ("residual", res, selected.get("max_true_residual"))):
+                if value is None or ref is None or abs(float(value) - float(ref)) > 1e-9 * max(1.0, abs(float(ref))):
+                    failures.append(
+                        f"{label} mismatch {lat}/{be}/{src}/{sol}: "
+                        f"{value} != {ref}")
+            sample_checks += 1
+    report = {
+        "path": str(path),
+        "bytes": path.stat().st_size,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "sheets": wb.sheetnames,
+        "missing_sheets": missing,
+        "sheets_dimensions_charts": rows,
+        "summary_runs": summary_runs,
+        "summary_rows": summary_rows,
+        "summary_formula_cells": formula_count,
+        "l48_compromise_marker_rows": compromise_rows,
+        "dashboard_charts": chart_count,
+        "sample_cross_checks": sample_checks,
+        "failures": failures,
+    }
+    print(json.dumps(report, indent=2))
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

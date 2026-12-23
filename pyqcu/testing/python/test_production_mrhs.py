@@ -415,3 +415,39 @@ def test_mrhs_give_hard_requires_input_form_and_types():
               "mixed_precision": False})
     with pytest.raises(ValueError):
         m.give(**{**good, "mu_post": -1})
+
+
+def test_mrhs_non_divisor_batch_uses_final_tail_group(monkeypatch):
+    import pyqcu.torch.solver as solver_mod
+    _FakeLegacyMultigrid.instances = []
+    monkeypatch.setattr(solver_mod, "LegacyMultigrid", _FakeLegacyMultigrid)
+    lat = (4, 4, 4, 8)
+    gauge = torch.zeros((3, 3, 4, *lat), dtype=torch.complex128)
+    inputs = [
+        torch.full((4, 3, *lat), float(index + 1),
+                   dtype=torch.complex128)
+        for index in range(5)
+    ]
+    outputs = [torch.zeros_like(value) for value in inputs]
+    m = pyqcu.mrhs()
+    m.give(
+        local_fermion_out_list_in_SCxyzt=outputs,
+        local_fermion_in_list_in_SCxyzt=inputs,
+        local_gauge_in_CCDxyzt=gauge,
+        whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+        qcu_verbose=0, mrhs_verbose=0, mrhs_batch=3, backend="torch",
+        mass=0.05, csw=1.0, atol=1e-6, max_iter=5, levels=1)
+    m.init()
+    m.run()
+    assert m.last_report["mode"] == "mrhs_shared_setup"
+    assert m.last_report["batch_count"] == 2
+    assert m.last_report["batch_sizes"] == [3, 2]
+    assert len(m.last_report["sources"]) == 5
+    for index, (source, output) in enumerate(zip(inputs, outputs)):
+        assert torch.equal(output, source * 2)
+        assert m.last_report["sources"][index]["source_index"] == index
+    # A batch larger than the current input list remains fail-closed.
+    m.mrhs_batch = 6
+    with pytest.raises(ValueError):
+        m.run()
+    m.end()

@@ -9,8 +9,8 @@
 
 | 文件 | 作用 |
 |---|---|
-| `main_pion_C2-qcu.py` | PyQCU 实例：`pyqcu.mrhs(solver="multigrid")`；支持 `--solver multigrid|bicgstab`、`--dtype c64/c128`、`--cpu-gauge`、`--tune-solver/--tune-budget/--tune-repeat/--tune-cache/--tune-force`、`--t-list`、`--mrhs-batch`（`PYQCU_SOLVER=... sbatch` 选择 solver；`--no-tune-solver` 用于 standalone；日志含每源 `source_seconds`）；每源 `last_report` 输出 `iterations`/`relative_residual`（优先 native full residual gate，缺失时回退 `applyCloverDiracQcu` 独立残差）/gate 事件，并在 `mrhs_solve` 后执行残差门控 |
-| `main_pion_C2-quda.py` | PyQUDA/QUDA 实例（AC9R torch/HIP；自旋基 `V` 旋转；`--mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8 --enable-tuning`；`--solve-tol` 独立于验收 `--tol`；`--mrhs` 12/1；`--t-list` 4 时间片；`quda_tuning_warmup` 与 `quda_invert` 分阶段记录） |
+| `main_pion_C2-qcu.py` | PyQCU 实例：统一 `pyqcu.mrhs`；支持 `--solver multigrid|bicgstab`、`--source-type point|wall`、`--dtype c64/c128`、`--cpu-gauge`、`--tune-solver/--tune-budget/--tune-repeat/--tune-cache/--tune-force`、`--t-list`、`--mrhs-batch`、`--skip-postprocess`、`--source-count 1..12`（小于 12 需同时 `--skip-postprocess`，用于 T7/T8 L48 暂时妥协）（`PYQCU_SOLVER=... sbatch` 选择 solver；`--no-tune-solver` 用于 standalone；日志含每源 `source_seconds`）；每源 `last_report` 输出 `iterations`/`relative_residual`（优先 native full residual gate，缺失时回退 `applyCloverDiracQcu` 独立残差）/gate 事件，并在 `mrhs_solve` 后执行残差门控 |
+| `main_pion_C2-quda.py` | PyQUDA/QUDA 实例（AC9R torch/HIP；自旋基 `V` 旋转；`--source-type point|wall`；`--solver auto|bicgstab|mg`、`--sloppy-precision auto|single|double`、`--levels`、`--smoother auto|mr|cg|cagcr`；`--mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8 --enable-tuning`；`--solve-tol` 独立于验收 `--tol`；`--mrhs` 6/12/1；`--t-list` 4 时间片；`--skip-postprocess`、`--source-count 1..12`（T7/T8 L48 暂时妥协，跳过传播子组装/收缩/保存并只解前 N 个 spin*color 分量）；`quda_tuning_warmup` 与 `quda_invert` 分阶段记录） |
 | `quda_spin_basis_V.json` | 实测 QUDA/PyQCU Wilson 自旋基矩阵 `V`（`P_py = V^dagger P_q V`） |
 | `compare_quda_qcu_cpu.py` | CPU-only（NumPy）数值对照：按文件名配对、检查 shape/finite、报告 `rel_l2`/`rel_inf`，`≤rtol` 为 PASS |
 | `main_pion_C2-L24-qcu.sbatch`, `main_pion_C2-L32-qcu.sbatch`, `main_pion_C2-L48-qcu.sbatch` | QCU 三档资源 sbatch：L24 1 node×2 tasks×2 DCU（grid `1 1 1 2`，mg `4 4 4 4`）；L32 1 node×4 tasks×4 DCU（grid `1 1 1 4`，mg `4 4 4 4`）；L48 2 nodes×4 tasks×4 DCU/node（8 DCU，`cpus-per-task=4`，grid `2 1 1 4`，mg `4 4 4 4`，`--cpu-gauge`，预涂抹 H5 gauge）；t-list L24/L32 `0 16 32 48`、L48 `0 24 48 72` |
@@ -244,3 +244,15 @@ MG cache，tune cache `data/refer_runs/huzc/L24/qcu_tune.json` winner `fgmres-mu
 - 打包构建修复：CUDA `.cu` 不显式 `#include <algorithm>`（NVIDIA nvcc +
   GCC 12.4 `stl_algo.h` 解析失败）并加 `CMAKE_CUDA_STANDARD 11`；PyPI 0.3.1
   不可变，需新 release。
+
+
+## 2026-12-22 L32 4-DCU 补测与矩阵口径
+
+- QUDA 混合精度 BiCGStab（`--solver bicgstab --sloppy-precision single --mrhs 6`，
+  作业 76337374，日志 `huzc_L32_quda_bicg_mixed_m6_040.log`）：48 src 纯 solve
+  179.218 s（total 304.273 s），true residual 4.75e-10–4.99e-9，CPU 对照 PASS；
+  原单一 QUDA MG 参考 697.550 s 并非最优；QUDA MG 配置扫描作业 76337906 正在
+  `data/refer_runs/huzc/L32/quda_mg_sweep_040/` 逐档运行。
+- 完整测试矩阵（任务书 `logs/v20261222.txt` §27.4）要求 QUDA/QCU × c128 ×
+  wall/point/laplace-eigen × stout × L24/L32/L48 × 默认 MG/best MG/混合
+  BiCGStab，QCU 统一 `pyqcu.mrhs` 且测试 `mrhs_batch=1,4,8,12`（超显存跳过）。

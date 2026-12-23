@@ -466,7 +466,11 @@ def _null_vecs_cpp(parent: Mapping[str, Any], template: Any,
     torch.manual_seed(int(seed))
     vectors = torch.randn_like(template)
     with _coarse_cuda_lifecycle(parent, shape) as (qcu, params, set_ptrs):
-        for _ in range(max(1, int(rounds))):
+        for round_index in range(max(1, int(rounds))):
+            if round_index > 0:
+                # The blocked 10-D layout is a memory-order alias of the
+                # plain 6-D layout; reshape back for another pass.
+                vectors = vectors.reshape(E, int(template.shape[1]), *shape)
             corrected = []
             for index in range(E):
                 vector = vectors[index].contiguous()

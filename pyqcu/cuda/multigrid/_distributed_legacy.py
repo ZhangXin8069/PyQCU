@@ -617,6 +617,10 @@ def build_distributed_cuda_assets(
         if isinstance(status, int) and status != 0:
             raise RuntimeError(f"{name} failed with status {status}")
 
+    null_holder = None
+    if isinstance(local_null, (list, tuple)) and len(local_null) == 1:
+        null_holder = local_null
+        local_null = local_null[0]
     # 1) Exchange local blocked null vectors into this rank's cyclic patch.
     t0 = time.perf_counter()
     local_null_np = local_null.detach().cpu().contiguous().numpy()
@@ -635,6 +639,14 @@ def build_distributed_cuda_assets(
         np.ascontiguousarray(lonv_patch)).to(device=device,
                                               dtype=dtype).contiguous()
     del lonv_patch, local_null_np
+    local_null = None
+    if null_holder is not None:
+        null_holder.clear()
+        null_holder = None
+    import gc as _gc_null
+    _gc_null.collect()
+    if device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     # 2) Assemble the periodic full-site gauge patch and parity conversion.
     t0 = time.perf_counter()
@@ -681,6 +693,7 @@ def build_distributed_cuda_assets(
 
     # Block-orthonormalize the patch null vectors (production
     # build_coarse_assets step, same as the distributed setup driver).
+    t_ortho0 = time.perf_counter()
     flat_null = lonv_patch_t.reshape(E, e, *fine_odd_patch)
     lonv_patch_ortho = torch.empty_like(lonv_patch_t)
     _sync()
@@ -692,6 +705,14 @@ def build_distributed_cuda_assets(
     # 6.4 GB (c128) / 3.2 GB (c64) L48 buffer until it is released here.
     del flat_null, lonv_patch_t
     _sync()
+    # Return the released patch buffer to the HIP allocator before the C++
+    # stencil builder issues raw cudaMalloc allocations; without this release
+    # the L48 16 GB device can OOM although the tensor is already freed.
+    import gc as _gc
+    _gc.collect()
+    if device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    ortho_seconds = time.perf_counter() - t_ortho0
 
     positions = _boundary_sign_positions(
         patch_starts, patch_extent, lattice, phase)
@@ -699,11 +720,19 @@ def build_distributed_cuda_assets(
     previous_pos = os.environ.get("PYQCU_MG_BOUNDARY_POS")
     previous_setup = os.environ.get("PYQCU_MG_QUDA_SETUP")
     previous_sync = os.environ.get("PYQCU_MG_SETUP_SYNC_ALLOC")
+    previous_demux = os.environ.get("PYQCU_MG_DEMUX_GPU")
+    demux_defaulted = False
+    if (backend_name == "cuda" and previous_demux is None
+            and os.environ.get("PYQCU_MG_INRUN_HOST_DEMUX", "0").strip().lower()
+            not in ("1", "true", "yes", "on")):
+        os.environ["PYQCU_MG_DEMUX_GPU"] = "1"
+        demux_defaulted = True
     if backend_name == "kupl":
         os.environ["KUPL_BOUNDARY_PHASE"] = ",".join(
             str(int(v)) for v in phase)
         os.environ["PYQCU_MG_BOUNDARY_POS"] = ",".join(
             str(int(v)) for v in positions)
+    t_setup0 = time.perf_counter()
     qcu_module.applyInitQcu(tmp_set_ptrs, tmp_params, tmp_argv)
     try:
         onsite_shape = (4, 3, 4, 3, *fine_odd_patch)
@@ -739,6 +768,8 @@ def build_distributed_cuda_assets(
                 odd, odd_inv, gauge_patch, tmp_set_ptrs, tmp_params)
             clover_args = (even, odd, even_inv, odd_inv)
 
+        clover_seconds = time.perf_counter() - t_setup0
+        t_stencil0 = time.perf_counter()
         sitting = torch.zeros((E, E, *coarse_patch), dtype=dtype,
                               device=device)
         hop_nn = torch.zeros((2, 4, E, E, *coarse_patch), dtype=dtype,
@@ -751,12 +782,28 @@ def build_distributed_cuda_assets(
         os.environ.setdefault("PYQCU_MG_SETUP_SYNC_ALLOC", "1")
         os.environ["PYQCU_MG_BOUNDARY_POS"] = ",".join(
             str(int(v)) for v in positions)
+        if device.type == "cuda" and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        if bool(os.environ.get("PYQCU_MG_SETUP_PROFILE") == "1"):
+            try:
+                _free, _total = torch.cuda.mem_get_info(device)
+                print(
+                    "PYQCU::MG_SETUP_PROFILE: level1_builder_before "
+                    f"free={int(_free)} total={int(_total)} "
+                    f"alloc={int(torch.cuda.memory_allocated(device))} "
+                    f"reserved={int(torch.cuda.memory_reserved(device))} "
+                    f"patch={patch_extent} coarse={coarse_patch} "
+                    f"E={E} e={e}", flush=True)
+            except Exception:
+                pass
         _status = qcu_module.applyMultigridBuildStencilLocalQcu(
             sitting, hop_nn, hop_diag, lonv_patch_ortho, gauge_patch,
             *clover_args, tmp_set_ptrs, tmp_params,
-            E, e, *fine_odd_patch, *coarse_patch, 8, 1)
+            E, e, *fine_odd_patch, *coarse_patch, 8,
+            int(os.environ.get("PYQCU_MG_STENCIL_BATCH", "32")))
         _check(_status, "applyMultigridBuildStencilLocalQcu")
         _sync()
+        stencil_seconds = time.perf_counter() - t_stencil0
     finally:
         try:
             qcu_module.applyEndQcu(tmp_set_ptrs, tmp_params)
@@ -770,6 +817,8 @@ def build_distributed_cuda_assets(
                     os.environ.pop(name, None)
                 else:
                     os.environ[name] = old
+            if demux_defaulted:
+                os.environ.pop("PYQCU_MG_DEMUX_GPU", None)
     build_seconds = time.perf_counter() - t0
 
     # Release the patch Clover/gauge staging (up to ~5 GB at L48 c64) before
@@ -804,7 +853,15 @@ def build_distributed_cuda_assets(
     if bool(os.environ.get("PYQCU_MG_PATCH_DEBUG") == "1") and rank == 0:
         print(
             f"PYQCU::DISTRIBUTED_MG_SETUP:\n patch={patch_extent} "
-            f"coarse={coarse_patch} local={local_coarse} "
+            f"coarse={coarse_patch} local={coarse_local} "
             f"exchange={exchange_seconds:.3f}s gauge={gauge_seconds:.3f}s "
             f"build={build_seconds:.3f}s", flush=True)
+    if bool(os.environ.get("PYQCU_MG_SETUP_PROFILE") == "1"):
+        print(
+            "PYQCU::MG_SETUP_PROFILE: level1 "
+            f"patch={patch_extent} coarse={coarse_patch} "
+            f"exchange={exchange_seconds:.3f}s gauge={gauge_seconds:.3f}s "
+            f"ortho={ortho_seconds:.3f}s clover={clover_seconds:.3f}s "
+            f"stencil={stencil_seconds:.3f}s build={build_seconds:.3f}s",
+            flush=True)
     return [lonv_local], [hop_nn_local], [hop_diag_local], [sitting_local]

@@ -10,8 +10,8 @@
 
 | 文件 | 作用 |
 |---|---|
-| `perambulator_L24_L32-quda.py` | PyQUDA/QUDA 实例（AC9R torch/HIP；源 `V`、解 `V†` 自旋基旋转；`--mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8 --enable-tuning`；`--solve-tol` 独立于 `--tol`；支持 `--t-list` 与 `--eigen-file`（省略 `--eigen-file-time` 时同一空间本征矢复制到所有 t）） |
-| `perambulator_L24_L32-qcu.py` | PyQCU 平替实例（只依赖 shipped `pyqcu`；支持 `--backend torch/kupl/cuda`、`--dtype c64/c128`、`--cpu-gauge`、`--tune-solver/--tune-budget/--tune-repeat/--tune-cache/--tune-force`、`--mrhs-batch`；每源 `last_report` 输出 `iterations`/`relative_residual`（native full residual gate 优先，缺失时回退独立 `applyCloverDiracQcu` 残差）并在 `mrhs_solve` 后过残差门） |
+| `perambulator_L24_L32-quda.py` | PyQUDA/QUDA 实例（AC9R torch/HIP；源 `V`、解 `V†` 自旋基旋转；`--mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8 --enable-tuning`；`--solve-tol` 独立于 `--tol`；支持 `--skip-postprocess`、`--source-count 1..4`（T7/T8 L48 暂时妥协，跳过 contraction/save，小于 4 需同时 `--skip-postprocess`）；支持 `--t-list` 与 `--eigen-file`（省略 `--eigen-file-time` 时同一空间本征矢复制到所有 t）） |
+| `perambulator_L24_L32-qcu.py` | PyQCU 平替实例（只依赖 shipped `pyqcu`；支持 `--backend torch/kupl/cuda`、`--dtype c64/c128`、`--cpu-gauge`、`--tune-solver/--tune-budget/--tune-repeat/--tune-cache/--tune-force`、`--mrhs-batch`、`--skip-postprocess`（T7/T8 L48 暂时妥协，跳过 contraction/save）；每源 `last_report` 输出 `iterations`/`relative_residual`（native full residual gate 优先，缺失时回退独立 `applyCloverDiracQcu` 残差）并在 `mrhs_solve` 后过残差门） |
 | `quda_spin_basis_V.json` | 实测 QUDA/PyQCU Wilson 自旋基矩阵 `V` |
 | `compare_quda_qcu_cpu.py` | CPU-only（NumPy）一致性对照脚本（shape/finite/相对 L2 与 max 范数） |
 | `perambulator_remote_original.sh` | 原用户提供的远程 sush 集群 QUDA 启动脚本（保留原样） |
@@ -84,3 +84,24 @@ python refer/sush/runs/compare_quda_qcu_cpu.py \
   写点源，不重复分配），每步 contraction 后释放 `local_partial` 并
   `torch.cuda.empty_cache()`；QUDA 脚本每个 `(t, eigen)` 后释放 `solution`
   并清缓存，避免相邻源两份 multi-source 解同时占用 16 GiB DCU。
+
+
+## 2026-12-22 矩阵扩展（进行中）
+
+- 任务书 `logs/v20261222.txt` §27.4 定义完整矩阵：QUDA/QCU × c128 ×
+  wall/point/laplace-eigen × stout × L24(2rank)/L32(4rank)/L48(8rank) ×
+  默认 MG/best MG/混合 BiCGStab；QCU 统一 `pyqcu.mrhs` 并测试
+  `mrhs_batch=1,4,8,12`（超显存跳过；sush 单任务 4 spin 场时仅 1/4 整除
+  4，8/12 需跨任务分组扩展）。
+- 本目录驱动已扩展：`perambulator_L24_L32-qcu.py` 支持
+  `--solver multigrid|bicgstab`、`--mixed-precision`；
+  `perambulator_L24_L32-quda.py` 支持 `--solver auto|bicgstab|mg`、
+  `--levels`、`--sloppy-precision`、`--smoother`。
+
+### 多 rank / batch 语义补充
+
+- `perambulator_L24_L32-qcu.py` 的 `--mrhs-batch` 支持 1/4（单任务 4 spin
+  场）以及 8/12（跨 `(t,eigen)` 任务分组，batch>4 时把全部任务作为一个
+  multi-RHS source 列表交给 `pyqcu.mrhs`，按尾批语义记录
+  `mrhs_solve[tasks=all]` 与 `batch_sizes`）；所有后端与配置都必须满足
+  多 rank 完整支持要求。

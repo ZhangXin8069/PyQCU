@@ -75,6 +75,7 @@ class _RefTimer:
         self.sync = sync
         self._t0 = perf_counter()
         self.stages: list[tuple[str, float]] = []
+        self.mem_report = None
 
     def sync_now(self) -> None:
         if self.sync is not None:
@@ -85,6 +86,8 @@ class _RefTimer:
         if self.rank == 0:
             print(f"QUDA_REF_STAGE_TIMING stage={label} "
                   f"seconds={float(seconds):.6f}", flush=True)
+            if self.mem_report is not None:
+                self.mem_report(label)
 
     def measure(self, label: str, fn, *args, **kwargs):
         if self.comm is not None:
@@ -157,19 +160,36 @@ def _parse_args(argv=None):
     p.add_argument("--stout-dir-ignore", type=int, default=4)
     p.add_argument("--t-list", nargs="+", type=int, default=None,
                    help="source time slices (default all Lt)")
+    p.add_argument("--source-type", choices=("point", "wall"),
+                   default="point",
+                   help="source type passed to PyQUDA core.invert")
     p.add_argument("--mrhs", type=int, default=12,
                    help="multi-source batch size passed to core.invert")
     p.add_argument("--max-iter", type=int, default=1000)
     p.add_argument("--multigrid", choices=("reference", "none"),
                    default="reference")
+    p.add_argument("--solver", choices=("auto", "bicgstab", "mg"),
+                   default="auto",
+                   help="solver override; auto selects mg for --multigrid "
+                        "reference and bicgstab for --multigrid none")
+    p.add_argument("--levels", type=int, default=2,
+                   help="number of QUDA MG levels (>=2)")
+    p.add_argument("--sloppy-precision",
+                   choices=("auto", "single", "double"), default="auto",
+                   help="sloppy/preconditioner precision; auto keeps MG "
+                        "single and non-MG double; single enables QUDA "
+                        "mixed-precision c128 BiCGStab")
     p.add_argument("--mg-block", nargs=4, type=int, default=[2, 2, 2, 2],
-                   help="QUDA MG aggregation block size (2-level MG)")
+                   help="QUDA MG aggregation block size")
     p.add_argument("--nvec", type=int, default=6,
                    help="QUDA MG null-space vector count per level")
     p.add_argument("--nu-pre", type=int, default=0,
                    help="QUDA MG pre-smoothing steps (aligned best: 0)")
     p.add_argument("--nu-post", type=int, default=8,
                    help="QUDA MG post-smoothing steps (aligned best: 8)")
+    p.add_argument("--smoother", choices=("auto", "mr", "cg", "cagcr"),
+                   default="auto",
+                   help="QUDA MG smoother override (auto keeps PyQUDA default)")
     p.add_argument("--solve-tol", type=float, default=None,
                    help="solver stopping tolerance (default: --tol)")
     p.add_argument("--out-dir", default="./output")
@@ -183,12 +203,57 @@ def _parse_args(argv=None):
                    help="4x4 QUDA/PyQCU spin-basis matrix V JSON")
     p.add_argument("--no-spin-transform", action="store_true",
                    help="diagnostic: leave QUDA propagator in QUDA basis")
+    p.add_argument("--skip-postprocess", action="store_true",
+                   help="T7 compromise: stop after QUDA solve, skip "
+                        "propagator assembly/contraction/save")
+    p.add_argument("--source-count", type=int, default=12,
+                   help="T7 compromise: solve only the first N spin*color "
+                        "source components (1..12); requires "
+                        "--skip-postprocess")
     p.add_argument("--save-raw-propagator-dir", default=None,
                    help="diagnostic: save untransformed local propagator npy")
     args = p.parse_args(argv)
     if args.grid is None:
         args.grid = [1, 1, 1, 4]
+    if not 1 <= int(args.source_count) <= 12:
+        p.error("--source-count must be in [1, 12]")
+    if int(args.source_count) != 12 and not args.skip_postprocess:
+        p.error("--source-count < 12 requires --skip-postprocess")
     return args
+
+
+def _invert_quda_count(core, dirac, source_type: str, t_srce,
+                       mrhs: int, source_count: int,
+                       collect: bool = True):
+    """Solve up to ``source_count`` spin*color components (T7 compromise).
+
+    Mirrors ``pyquda_utils.core.invert`` but stops after ``source_count``
+    components; ``source_count == 12`` delegates to the unmodified helper.
+    When ``collect`` is false the solution fields are discarded after each
+    batch without allocating the full 12-component propagator.
+    """
+    ncomp = int(core.Ns) * int(core.Nc)
+    if collect and int(source_count) >= ncomp:
+        return core.invert(dirac=dirac, source_type=source_type,
+                           t_srce=t_srce, mrhs=int(mrhs))
+    latt_info = dirac.latt_info
+    propag = core.LatticePropagator(latt_info) if collect else None
+    s = 0
+    limit = min(int(source_count), ncomp)
+    while s < limit:
+        b = core.MultiLatticeFermion(latt_info, min(int(mrhs), limit - s))
+        for i in range(b.L5):
+            b[i] = core.source.source(
+                latt_info, source_type, t_srce,
+                (s + i) // int(core.Nc), (s + i) % int(core.Nc), None)
+        x = dirac.invertMultiSrcRestart(b, 0)
+        if propag is not None:
+            for i in range(b.L5):
+                propag.setFermion(x[i], (s + i) // int(core.Nc),
+                                  (s + i) % int(core.Nc))
+        del x, b
+        s += int(mrhs)
+    return propag
 
 
 def _gamma_table(lqcd_root: Path, torch, device):
@@ -290,8 +355,9 @@ def main(argv=None) -> int:
     import pyquda_utils.core as core
     from pyquda_utils import io
     from pyquda.field import LatticeGauge
-    from pyquda.enum_quda import (QudaMassNormalization, QudaPrecision,
-                                  QudaSolveType, QudaUseInitGuess)
+    from pyquda.enum_quda import (QudaInverterType, QudaMassNormalization,
+                                  QudaPrecision, QudaSolveType,
+                                  QudaUseInitGuess)
 
     t_init = perf_counter()
     pyquda.init(grid_size=list(grid), latt_size=list(lat),
@@ -312,6 +378,16 @@ def main(argv=None) -> int:
     comm = pyquda.getMPIComm() if hasattr(pyquda, "getMPIComm") else None
     sync = lambda: torch.cuda.synchronize(device)
     timer = _RefTimer(rank, comm, sync=sync)
+
+    def _quda_mem_report(tag):
+        try:
+            free, total = torch.cuda.mem_get_info(device)
+        except Exception:
+            return
+        print(f"QUDA_REF_MEM stage={tag} free={int(free)} total={int(total)}",
+              flush=True)
+
+    timer.mem_report = _quda_mem_report
     timer.add("pyquda_init", perf_counter() - t_init)
     if rank == 0:
         print(
@@ -345,8 +421,14 @@ def main(argv=None) -> int:
     else:
         timer.add("stout_smear", 0.0)
 
-    mg_config = ([list(int(v) for v in args.mg_block)]
-                 if args.multigrid == "reference" else None)
+    solver = (args.solver if args.solver != "auto"
+              else ("mg" if args.multigrid == "reference" else "bicgstab"))
+    if solver == "mg" and int(args.levels) < 2:
+        raise SystemExit("--levels must be >= 2 for --solver mg")
+    mg_config = (
+        [list(int(v) for v in args.mg_block)
+         for _ in range(int(args.levels) - 1)]
+        if solver == "mg" else None)
     dirac = timer.measure(
         "dirac_create", core.getDirac, info, float(args.mass),
         float(args.tol), int(args.max_iter), float(args.xi_0), csw, csw,
@@ -372,25 +454,63 @@ def main(argv=None) -> int:
                 raise RuntimeError(
                     f"QUDA MG {attr} assignment did not stick: {observed}")
         mg_level = int(mg_param.n_level)
+        if args.smoother != "auto":
+            inverter_enum = QudaInverterType
+            smoother_value = {
+                "mr": inverter_enum.QUDA_MR_INVERTER,
+                "cg": inverter_enum.QUDA_CG_INVERTER,
+                "cagcr": inverter_enum.QUDA_CA_GCR_INVERTER,
+            }[args.smoother]
+            current_smoother = list(mg_param.smoother)
+            updated_smoother = list(current_smoother)
+            for level in range(mg_level):
+                updated_smoother[level] = smoother_value
+            mg_param.smoother = updated_smoother
+            observed_smoother = list(mg_param.smoother)
+            if [int(v) for v in observed_smoother[:mg_level]] != [
+                    int(v) for v in updated_smoother[:mg_level]]:
+                raise RuntimeError(
+                    f"QUDA MG smoother assignment did not stick: "
+                    f"{observed_smoother}")
+            tol_current = list(mg_param.smoother_tol)
+            tol_updated = list(tol_current)
+            for level in range(mg_level):
+                tol_updated[level] = 0.0
+            mg_param.smoother_tol = tol_updated
         nl = min(mg_level, len(list(mg_param.nu_pre)))
         if rank == 0:
             print(
-                f"PYQCU::HUZC_REF_QUDA: multigrid={args.multigrid} "
+                f"PYQCU::HUZC_REF_QUDA: solver={solver} "
+                f"multigrid={args.multigrid} "
                 f"n_level={mg_level} "
                 f"geo_block_size={[[int(v) for v in row] for row in mg_param.geo_block_size]} "
                 f"n_vec={observed_nvec} "
                 f"nu_pre={[int(v) for v in list(mg_param.nu_pre)[:nl]]} "
                 f"nu_post={[int(v) for v in list(mg_param.nu_post)[:nl]]} "
+                f"smoother={args.smoother} "
                 f"enable_tuning={bool(args.enable_tuning)} "
                 f"resource_path={args.resource_path}", flush=True)
     # QUDA production c128 MG uses a double outer solve with single-precision
     # sloppy/preconditioner coarse levels (double coarse MG is not compiled in
-    # the Z100SM QUDA build).  Non-MG solves use all double precision.
+    # the Z100SM QUDA build).  Mixed c128 BiCGStab uses the same precision
+    # contract; auto keeps non-MG solves all double unless --sloppy-precision
+    # single is requested.
     prec_d = QudaPrecision.QUDA_DOUBLE_PRECISION
-    prec_s = (QudaPrecision.QUDA_SINGLE_PRECISION
-              if mg_config is not None else prec_d)
+    if args.sloppy_precision == "single":
+        prec_s = QudaPrecision.QUDA_SINGLE_PRECISION
+    elif args.sloppy_precision == "double":
+        prec_s = prec_d
+    else:
+        prec_s = (QudaPrecision.QUDA_SINGLE_PRECISION
+                  if mg_config is not None else prec_d)
+    resolved_sloppy = (
+        "single" if prec_s == QudaPrecision.QUDA_SINGLE_PRECISION
+        else "double")
     dirac.setPrecision(cuda=prec_d, sloppy=prec_s, precondition=prec_s,
                        refinement_sloppy=prec_s, eigensolver=prec_s)
+    if solver == "bicgstab":
+        dirac.invert_param.inv_type = \
+            QudaInverterType.QUDA_BICGSTAB_INVERTER
     dirac.invert_param.mass_normalization = \
         QudaMassNormalization.QUDA_KAPPA_NORMALIZATION
     dirac.invert_param.tol = float(
@@ -430,13 +550,18 @@ def main(argv=None) -> int:
         out_dir.mkdir(parents=True, exist_ok=True)
     comm.Barrier()
 
+    def _source_time(tsrc: int):
+        if args.source_type == "wall":
+            return int(tsrc)
+        return [0, 0, 0, int(tsrc)]
+
     if bool(args.enable_tuning) and args.t_list:
         tsrc_warm = int(args.t_list[0])
         if 0 <= tsrc_warm < global_t:
             def _tuning_warmup():
-                core.invert(dirac=dirac, source_type="point",
-                            t_srce=[0, 0, 0, tsrc_warm],
-                            mrhs=int(args.mrhs))
+                _invert_quda_count(core, dirac, args.source_type,
+                                   _source_time(tsrc_warm), int(args.mrhs),
+                                   int(args.source_count), collect=False)
                 sync()
             timer.measure(f"quda_tuning_warmup[tsrc={tsrc_warm}]",
                           _tuning_warmup)
@@ -447,12 +572,20 @@ def main(argv=None) -> int:
             raise ValueError(f"tsrc {tsrc} outside [0,{global_t})")
 
         def _invert():
-            prop = core.invert(dirac=dirac, source_type="point",
-                               t_srce=[0, 0, 0, tsrc], mrhs=int(args.mrhs))
+            prop = _invert_quda_count(core, dirac, args.source_type,
+                                      _source_time(tsrc), int(args.mrhs),
+                                      int(args.source_count),
+                                      collect=not bool(args.skip_postprocess))
             sync()
             return prop
 
         prop = timer.measure(f"quda_invert[tsrc={tsrc}]", _invert)
+        if args.skip_postprocess:
+            sync()
+            del prop
+            torch.cuda.empty_cache()
+            comm.Barrier()
+            continue
 
         def _propagator_canonical():
             # Extract each source component in canonical PyQCU layout
@@ -536,7 +669,8 @@ def main(argv=None) -> int:
                 pickle.dump(c2[ip], handle)
             print(f"SAVED {path} shape={c2[ip].shape}", flush=True)
 
-    timer.measure("pickle_save", _save)
+    if not args.skip_postprocess:
+        timer.measure("pickle_save", _save)
     comm.Barrier()
     timer.summary(
         script="refer/huzc/runs/main_pion_C2-quda.py",
@@ -548,10 +682,15 @@ def main(argv=None) -> int:
         solve_tol=float(args.solve_tol if args.solve_tol is not None
                         else args.tol),
         max_iter=int(args.max_iter),
-        multigrid=str(args.multigrid), mrhs=int(args.mrhs),
+        solver=str(solver), multigrid=str(args.multigrid),
+        source_type=str(args.source_type), smoother=str(args.smoother),
+        sloppy_precision=str(resolved_sloppy), levels=int(args.levels),
+        mrhs=int(args.mrhs),
         mg_block=[int(v) for v in args.mg_block], nvec=int(args.nvec),
         nu_pre=int(args.nu_pre), nu_post=int(args.nu_post),
         mg_level=int(mg_level), enable_tuning=bool(args.enable_tuning),
+        skip_postprocess=bool(args.skip_postprocess),
+        source_count=int(args.source_count),
         t_list=[int(v) for v in args.t_list], mom=int(args.mom),
         gauge=str(gauge_path), Resource_path=str(args.resource_path),
         spin_basis=None if spin_V_path is None else str(spin_V_path),

@@ -275,6 +275,11 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
   `data/refer_runs/huzc/L32/qcu_tune_040.json`。资源：4 个作业全部 1 node /
   4 tasks / 4 CPU / 4 DCU，Elapsed 6:58 / 8:19 / 8:24 / 20:48，结束后
   `squeue -u $USER` 为空。
+- **2026-12-22 更正（详见 §27）**：上表 QUDA 仅含单一未比较的 tuned MG 参考；
+  补测 QUDA 混合精度 BiCGStab（作业 76337374）纯 solve 179.218 s、total
+  304.273 s，快于原 QUDA MG 697.550 s 3.89×；QCU best-MG 相对 QUDA
+  mixed BiCGStab 仅快 1.07×（0.931），default-MG 比 QUDA 慢 4.6%（1.046×）。
+  原“4.18×/3.72×”结论作废，仅保留为对原 MG 参考的对比。
 
 ## 3. 可复现的稳定 QUDA 结果
 
@@ -696,7 +701,9 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
   2. **best-MG**（tune/最佳 MG 配置）；
   3. **混合精度 BiCGStab**（`PYQCU_CLOVER_BISTABCG_MIXED=1` 路径）；注：日后
      默认 BiCGStab 即为混合精度 BiCGStab。
-- **状态**：DONE（2026-12-22；结果、对照与证据见 §2.6；原缺口描述保留供追溯）。
+- **状态**：PARTIAL / CORRECTED（2026-12-22 §27：原 §2.6 缺 QUDA 混合精度
+  BiCGStab 且 QUDA MG 仅单参考；已补测 QUDA mixed BiCGStab 并启动 QUDA MG
+  配置扫描；完整 54 单元矩阵与 QCU mrhs_batch 扫描见 §27.4，尚未全部完成）。
 
 ## 11. 任务项 C：torch-qcu / kupl-qcu 与 cuda-qcu 的同步缺口
 
@@ -1486,24 +1493,214 @@ sbatch + README**：
 
 ## 26. 2026-12-22 L32 最新实测数据汇总工作簿（docs/L32_latest_measurements_20261222.xlsx）
 
-按用户指示把最新可用的 L32 生产 4-rank 数据（§2.6，0.4.0 内核库 `54e5f81d…`）
-整理为单个 Excel 工作簿并存放在 `docs/`：
+按用户指示把最新可用的 L32 生产 4-rank 数据（§2.6/§27，stab85 当前库
+`54e5f81d…`）整理为单个 Excel 工作簿并存放在 `docs/`：
 
-- **文件**：`docs/L32_latest_measurements_20261222.xlsx`（37,233 B，sha256
-  `74cb1ce875fb4538c68bf11ac1ccbe31828e2a3e2da6234e9b42e005dfa4d854`），
+- **文件**：`docs/L32_latest_measurements_20261222.xlsx`（42,336 B，sha256
+  `9c2311685b7ddfd6beffa20ad2af4e03e85c0a93d3064bf1486ed7c82320971a`），
   生成脚本 `refer/huzc/make_l32_workbook.py`（读取
   `data/refer_runs/huzc/L32/l32_prod_040_qcu_summary.json`、`qcu_tune_040.json`、
-  `compare_*.json` 与 `huzc_L32_quda_mrhs1_tuned_040.log`；需
-  `PYTHONPATH=data/tmp/l32-workbook-pydeps` 的 openpyxl）。
-- **13 个工作表**：`00_README`、`01_Dashboard`（KPI 表 + 比值表 + **全部 9 张图表
+  `compare_*.json`、`huzc_L32_quda_mrhs1_tuned_040.log`、
+  `huzc_L32_quda_bicg_mixed_m6_040.log` 与
+  `quda_mg_sweep_040/*.json`；需 `PYTHONPATH=data/tmp/l32-workbook-pydeps` 的
+  openpyxl）。
+- **14 个工作表**：`00_README`、`01_Dashboard`（KPI 表 + 比值表 + **全部 9 张图表
   合在一起**：纯 solve/总阶段/QUDA-QCU 比值/迭代/真残差/显存/分片 solve/阶段
   堆叠/tune 候选）、`02_Summary`、`03_Solve_Slices`、`04_Stage_Breakdown`、
-  `05_Iterations_Residual`、`06_Tune_Candidates`、`07_Memory`、
+  `05_Iterations_Residual`、`06_Tune_Candidates`、`07_Memory`（干净峰值口径）、
   `08_CPU_Accuracy`、`09_Config`、`10_Job_Ledger`、`11_Evidence_Notes`、
-  `12_Chart_Data`。
-- **核心数值**：默认 MG solve 187.456 s / 3.72× vs QUDA 697.550 s；best-MG
-  166.915 s / 4.18×；混合精度 BiCGStab 475.194 s / 1.47×；总阶段 381.588 /
-  483.362 / 490.700 s vs 1212.810 s；全部 PASS、CPU rel_l2 PASS、gate disabled
-  0，QUDA tuning on tunecache 259 行；工作簿内保留 dof 12 20 与 §2.3 10.8 s
-  setup 口径不可混用的警示。
-- 同步 `.gitignore` 单文件例外与 `docs/AGENTS.md` 文件索引；未提交/未重打标签。
+  `12_Chart_Data`、`13_QUDA_MG_Sweep`。
+- **核心数值（纠正后）**：QUDA 混合精度 BiCGStab 179.218 s（total 304.273 s）；
+  QCU best-MG 166.915 s / 相对 QUDA 0.931×（快 1.07×）；QCU default-MG
+  187.456 s / 1.046×（QUDA 快 4.6%）；QCU mixed BiCGStab 475.194 s / 2.652×；
+  原单一 QUDA MG 参考 697.550 s 仅作旧参考；QUDA MG 扫描 `n6/post16`
+  单源 15.059 s / 142 it（比原 post8 18.864 s 快 1.25×）。全部 PASS、CPU
+  rel_l2 PASS、gate disabled 0；QUDA tunecache 259 行 + mixed 293 行 +
+  sweep 429 行；工作簿内保留 dof 12 20 与 §2.3 10.8 s setup 口径不可混用的警示。
+- 同步 `.gitignore` 单文件例外、`skills/pyqcu-form/form-audit.sh` 精确白名单与
+  `docs/AGENTS.md` 文件索引（form 审计 PASS，豁免 34 finding）；未提交/未重打标签。
+
+## 27. 2026-12-22 L32 生产组补齐：QUDA 混合精度 BiCGStab、QUDA MG 配置扫描与完整测试矩阵
+
+### 27.1 用户指正与遗漏核对
+
+- 用户 2026-12-22 指正：§2.6/§10 的 L32 实测缺少 **QUDA 默认混合精度
+  BiCGStab**，且唯一一条 QUDA MG（`--nvec 6 --nu-pre 0 --nu-post 8 --mrhs 1`）
+  不是经比较确认的最佳配置。
+- 核对确认：§10 测试组补充中列出的“默认 MG / best-MG / 混合精度 BiCGStab”
+  在 §2.6 中只对 QCU 三组执行，QUDA 仅跑了单一 tuned MG 参考；旧日志
+  `refer/huzc/runs/huzc_L32_quda.log`（76238239）是 8-DCU、grid 2×2×2×1、
+  均匀 double BiCGStab、仅 t=0 的旧协议，不能替代本轮 4-DCU 48-src 口径。
+  这是测量与汇总缺口。
+
+### 27.2 补测：QUDA 混合精度 BiCGStab（L32 4-rank 48-src，同 §2.6 口径）
+
+- 驱动 `refer/huzc/runs/main_pion_C2-quda.py` 增补 `--solver`、
+  `--sloppy-precision`、`--levels`、`--source-type`、`--smoother`（原有默认
+  CLI 行为保持兼容；默认 `auto` 仍走 MG/GCR）。
+- 作业 **76337374**（`COMPLETED`，Elapsed **00:05:34**，1 node / 4 tasks /
+  4 CPU / 4 DCU，MaxRSS 3,725,072 K，device memory used 4349.8 MiB/rank）：
+  `--multigrid none --solver bicgstab --sloppy-precision single --mrhs 6`
+  （`core.invert` 每时间片 12 源拆成 2×6 多源批；c128 double 外层/真残差 +
+  single sloppy Krylov），`QUDA_ENABLE_TUNING=1` + `--enable-tuning`，
+  tunecache `data/refer_runs/huzc/L32/quda_tunecache_bicg_040/`（293 行，
+  sha256 `c25c458fe507ef455fdff0c768638e3b8228cb7ed6fb98d2bd38a56d8bb388d7`，
+  运行前种子为 040 缓存 259 行/`646bd9fc…`）；日志
+  `refer/huzc/runs/huzc_L32_quda_bicg_mixed_m6_040.log`，输出
+  `data/refer_runs/huzc/L32/quda_bicg_mixed_m6_040/`。
+- 阶段（s）：pyquda_init 5.687、gauge_load 5.899、stout_smear 0.210、
+  dirac_create 0.0002、load_gauge 0.095、gamma 0.035、tuning_warmup 75.115、
+  **invert 179.218**（44.813 / 44.264 / 44.383 / 45.757）、
+  propagator_assemble 36.927、contraction 6.751、pickle_save 0.007；
+  reported total **304.273 s**（raw stage sum 309.945 s，差异来自计时边界）。
+- 迭代/真残差：48 源 BiCGStab 946–1002 it（mean 970.12），真残差
+  4.754e-10–4.990e-9，全部 <= 5e-9 solver target / <= 1e-8 验收门；每片
+  mean 970.0 / 957.5 / 962.0 / 991.0 it。
+- CPU 解对照（`compare_quda_qcu_cpu.py`, rtol 1e-4）：vs QCU best-MG
+  `rel_l2=1.253374e-8` / `rel_inf=9.477401e-9` PASS；vs QCU default-MG
+  `rel_l2=1.431876e-8` / `rel_inf=1.470437e-8` PASS；vs QCU mixed BiCGStab
+  `rel_l2=2.180920e-8` / `rel_inf=2.011671e-8` PASS。
+
+**纠正后的 L32 48-src 纯 solve 对比（同 4-DCU 资源档）**
+
+| 组 | 纯 solve (s) | vs QUDA mixed BiCGStab | vs 原报告 QUDA MG 697.550 s |
+|---|---:|---:|---:|
+| QCU best-MG（fgmres-mu10） | 166.915 | 0.931×（QCU 快 1.07×） | 4.18× |
+| QCU default-MG（mu_post 20） | 187.456 | 1.046×（QUDA 快 1.05×） | 3.72× |
+| QCU mixed BiCGStab（batch 1） | 475.194 | 2.652× | 1.47× |
+| QUDA mixed BiCGStab（mrhs 6） | **179.218** | 1.00× | 3.89× |
+| QUDA MG n6/post8/mrhs1（原参考） | 697.550 | 3.89× | 1.00× |
+
+- 总阶段：QUDA mixed BiCGStab total **304.273 s**，低于原 QUDA MG total
+  1212.810 s；也低于 QCU default-MG 381.588 s / best-MG 483.362 s /
+  mixed 490.700 s（各含各的一次性 setup/tune）。原 §2.6 “4.18×/3.72×”
+  纯 solve 加速比是拿 QCU MG 对比未调优的 QUDA MG；换成 QUDA 混合精度
+  BiCGStab 后，QCU best-MG 仅快 **1.07×**，default-MG 比 QUDA 慢 **4.6%**。
+  原表格的 1.47×/2.54×/2.85× 等 MG-vs-BiCGStab 比较仍成立，但不能再把
+  “QUDA tuned MG 697.550 s”当作 QUDA 最快配置。
+
+### 27.3 QUDA MG 配置扫描（已完成主要候选）
+
+- 修正 §2.6 唯一 QUDA MG 配置未经比较的问题：在同一 L32 4-DCU stout
+  1×0.125 gauge、c128、单源（seed 20261222）、warmup 1 / repeat 2、
+  `tol=1e-8` / `solve-tol=5e-9`、`max-iter=5000`、`QUDA_ENABLE_TUNING=1`
+  条件下用 `benchmark_quda_lime_mpi.py` 扫候选；作业 76338463 + 76339231
+  （1 node / 4 tasks / 4 CPU / 4 DCU）；报告
+  `data/refer_runs/huzc/L32/quda_mg_sweep_040/<tag>.json`，日志
+  `refer/huzc/runs/huzc_L32_quda_mg_sweep_<tag>_040.log`，tunecache
+  `data/refer_runs/huzc/L32/quda_tunecache_mg_sweep_040/tunecache.tsv`
+  （429 行，sha256 `1d746376b738a3113584edaf322a236445c7bc71657e91b3035948d63061db84`）。
+- **已完成的 PASS 候选（steady 中位，true residual 均 < 5e-9）**：
+
+| tag | solver/config | setup s | steady s | it | true res |
+|---|---|---:|---:|---:|---:|
+| `mg_n6_post4_m1` | mg 2lv, nvec6, pre0/post4 | 13.312 | 28.092 | 511 | 4.908e-9 |
+| `mg_n6_post8_m1`（原参考 baseline） | mg 2lv, nvec6, pre0/post8 | 13.978 | 18.864 | 286 | 4.982e-9 |
+| `mg_n6_pre1_post8_m1` | mg 2lv, nvec6, pre1/post8 | 13.212 | 19.232 | 271 | 4.930e-9 |
+| `mg_n6_post12_m1` | mg 2lv, nvec6, pre0/post12 | 13.249 | 16.535 | 189 | 4.687e-9 |
+| `mg_n6_post16_m1` | mg 2lv, nvec6, pre0/post16 | 13.262 | **15.059** | **142** | 4.933e-9 |
+| `mg_n6_post20_m1` | mg 2lv, nvec6, pre0/post20 | 13.339 | 18.746 | 139 | 4.655e-9 |
+| `mg_n6_post8_mr_m1` | mg 2lv, nvec6, pre0/post8, smoother=MR | 13.272 | 21.161 | 299 | 4.921e-9 |
+
+- **结论**：原 §2.6 的 `nvec=6, pre0/post8, mrhs1` **不是最佳**；单源同口径下
+  `post16` 比 `post8` 快 1.25×（18.864→15.059 s），迭代 286→142。`post20`
+  迭代更少（139）但每次 V-cycle 更贵，墙钟回升到 18.746 s；`MR` 与
+  `pre1/post8` 均慢于 `post8`；`cg` smoother 被 QUDA 拒绝
+  （`Cannot solve non-Hermitian system with Hermitian solver`）；`nvec=24`
+  与 `levels=3` 档在本次会话中 setup/计算耗时异常，未产生报告并取消；未把
+  未完成档写成结果。`post16` 为当前已测 MG 最强候选；**QUDA 整体最快仍是
+  混合精度 BiCGStab（§27.2）**，生产 48-src 行的 `post16` 复测与全矩阵其余
+  单元仍待执行。
+
+### 27.4 用户新增：完整测试矩阵与 QCU mrhs_batch 扫描（待执行/已登记）
+
+用户 2026-12-22 明确测试矩阵必须完整：
+
+- **后端**：`quda`（满血 tuned） × `qcu`（stab85，当前库
+  `54e5f81d…`）；统一 **complex128**；
+- **源类型**：`wall`、`point`、`laplace-eigen`；全部 `stout-smear`
+  （nstep=1, rho=0.125, dir_ignore=4）；
+- **格点/rank**：L24（2 rank，grid 1 1 1 2）、L32（4 rank，grid 1 1 1 4）、
+  L48（8 rank，grid 2 1 1 4，按 AGENTS.md L48 例外 ≤8 tasks/2 nodes×4 DCU）；
+- **求解组**：`默认 multigrid`、`best-multigrid`（QUDA 与 QCU **各自 tune
+  最强**）、`bistabcg（混合精度）`；共 2×3×3×3 = **54 个后端×源×格点×求解组
+  单元**（wall/point 走 huzc 驱动，laplace-eigen 走 sush perambulator 驱动；
+  每单元均记录独立真残差、迭代数、墙钟、配置身份与 CPU 解对照）。
+- **QCU 统一接口与 batch**：QCU 侧统一使用 `pyqcu.mrhs` 接口，并在每个
+  QCU 单元同时测试 **`mrhs_batch ∈ {1,4,8,12}`**（超显存则跳过并记录原因）。
+  已知接口约束：huzc 12 源/时间片与 sush 4 spin 场的 `mrhs_batch` 必须整除当前
+  source 列表长度（12 源合法的 1/4/12，4 场合法的 1/4；8 以及 sush 的 8/12
+  需要按跨时间片/跨任务分组扩展或以“不整除跳过”如实记录，不得伪称已测）。
+- **显存峰值（干净口径，用户 2026-12-22 追加）**：每个测试组必须在独立进程、
+  独占 DCU、无并发作业/无残留缓存的干净状态下统计**显存占用峰值**并随该组
+  记录：QCU 记录各阶段 `torch.cuda.mem_get_info` 的最小 free，峰值 =
+  `total - min_free`（并保留 `PYQCU_REF_MEM` 阶段行与基线 free）；QUDA 记录
+  QUDA device memory used 峰值（MiB/rank）与驱动阶段峰值；每个单元不得用
+  上一组余量或复用 cache 后的余量冒充，汇总表/工作簿必须逐组列出峰值与口径。
+- **代码准备**：`main_pion_C2-qcu.py` 已加 `--source-type point|wall`；
+  `main_pion_C2-quda.py` 已加 `--source-type point|wall`；
+  `perambulator_L24_L32-qcu.py` 已加 `--solver multigrid|bicgstab` 与
+  `--mixed-precision`；`perambulator_L24_L32-quda.py` 已加 `--solver`、
+  `--levels`、`--sloppy-precision`、`--smoother`。矩阵各单元实测尚待逐格执行，
+  不得在未测前填入估计值。
+
+### 27.5 明确缺口：QCU 混合精度 BiCGStab 尚无 fused multi-RHS
+
+- **不是整个 `qcu-bistabcg` 不支持 mrhs**：CUDA c128 同精度 standalone Clover
+  BiCGStab 已有融合多右端入口 `applyCloverBistabCgMultiRhsQcu`（冷启动、
+  even-even/odd-Schur，`mrhs_batch>1` 时报告
+  `native_multi_rhs_kernel=True`，KUPL 侧同精度也有原生 fused 入口）。
+- **混合精度路径没有**：`pyqcu/_mrhs.py` 的
+  `_NativeMrhsAdapter.fused_batch_available()` 在
+  `PYQCU_CLOVER_BISTABCG_MIXED` 非空/非 0（即当前默认 `bistabcg` 混合精度
+  约定）时显式返回 False；C++ `apply_clover_bistabcg.cu` 的 fused 入口要求
+  c128 同精度，mixed/odd-only/non-CUDA 走单 RHS。故 L32 混合任务为
+  `mrhs_batch=1` 的 `single_source_fallback`（`native_multi_rhs_kernel=False`）；
+  即使将 `mrhs_batch` 改为 4/8/12，当前也只会做组内持久 session/共享设置，
+  不会自动变成 QUDA `invertMultiSrc(mrhs=6)` 那样的多 RHS 批处理内核。
+- 因此 QCU 混合精度 BiCGStab 相对 QUDA 混合 BiCGStab 的 2.65× 差距中，包含
+  “单源回退 vs 多源批处理”的口径差；真同档比较需要：补测 QCU mixed
+  `mrhs_batch=1/4/8/12`（量化 session 共享收益），并把 mixed-precision
+  c64 mirror / c128 reliable update 扩展到真正 fused multi-RHS 后再比较。
+
+### 27.6 生产就绪性收回声明（2026-12-22）
+
+- 用户指出当前 `qcu-bistabcg` 与 `qcu-multigrid` 按生产要求仍是半成品；核对
+  代码与日志后，**按用户定义的生产口径（完整矩阵、同档 fused multi-RHS、
+  全层级与后端）该批评成立**。此前把它们表述为“生产可用/已完成/最优配置”
+  属于超出证据的错误汇报，予以收回。
+- 已确认的生产缺口：
+  1. native CUDA **混合精度 `qcu-bistabcg`** 无 fused multi-RHS：
+     `PYQCU_CLOVER_BISTABCG_MIXED=1` 时 `fused_batch_available()` 返回 False，
+     `mrhs_batch=1` 为逐源单 RHS，`batch>1` 仅共享 session；L32 475.194 s
+     是 batch=1 单源结果，不能与 QUDA `mrhs=6` 直接当作同档生产结论。
+  2. native CUDA **`qcu-multigrid` 的 fused multi-RHS** 仅支持 `levels=2` +
+     `c128` + `PYQCU_MG_COARSE_C64=1`；`levels=3/4` 虽能求解但回退逐源单
+     RHS，且 mixed coarse-c64 资产对 levels>=3 拒绝（需
+     `PYQCU_MG_COARSE_C64=0`）；KUPL 只支持 levels=2；Torch 仅批量 Torch
+     算子/Krylov，无原生融合内核。`mrhs_batch` 还受整除约束，8 未覆盖。
+  3. §2.6 原 QUDA MG 单参考并非最佳（§27.3 post16 更快）；QCU/QUDA 完整
+     54 格矩阵、QCU batch=1/4/8/12 与干净显存峰值尚未执行完。
+- **发布纪律**：上述缺口未补齐并完成同口径全矩阵重测前，不再宣称
+  `qcu-bistabcg`/`qcu-multigrid` 生产完成，不据此发布或打标签；所有未测项
+  保持“缺口/未验证”，不以不对称口径或单一参考充当最佳配置。
+
+### 27.7 真 MG 的生产判定（用户 2026-12-22 追加）
+
+- **功能门**：Legacy-MG 至少必须完整支持到 `levels=4`（2/3/4 层均可作为
+  生产配置），并在用户全矩阵口径下覆盖同一套能力：CUDA/KUPL 对应后端、
+  c128、wall/point/laplace-eigen、stout、L24(2r)/L32(4r)/L48(8r)、
+  默认/best-tuned 配置、`pyqcu.mrhs` 的 `mrhs_batch=1/4/8/12`（含 fused
+  multi-RHS、混合 coarse/fine64 等完整层级能力，不能只支持 levels=2）。
+- **性能趋势门**：同一算符、规范场、源、精度、容差、MPI 资源与计时口径下，
+  实测 levels=2/3/4 的 setup、纯 solve、total（setup+solve）及迭代/真残差；
+  **层数增加（2→3→4）应带来总求解耗时的下降趋势**，至少 levels=3/4 不能
+  明显劣于 levels=2；若因为 setup/粗层算子成本导致总耗时上升，必须如实判为
+  未达到真 MG 生产要求，不得只报 solve 或只报 levels=2。
+- **当前事实**：CUDA 代码层面有 levels 2–4 求解路径，但 levels>=3 目前不能
+  使用 `PYQCU_MG_COARSE_C64=1` 混合资产且 `fused_batch_available()` 直接因
+  `levels != 2` 返回 False（回退逐源单 RHS）；KUPL 仍只支持 levels=2。
+  现有 10.8 s in-run setup 是 levels=2 口径；levels=3 只有 2026-12-13
+  c64 transition builder 构建 39–40 s 的单独记录；**尚未有 levels=2/3/4
+  全功能同口径对比能证明总耗时随层数下降**。因此按本判定，当前 MG 仍未达到
+  “真 MG”生产要求，列入阻塞缺口。

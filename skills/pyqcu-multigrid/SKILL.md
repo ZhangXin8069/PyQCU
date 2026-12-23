@@ -42,6 +42,40 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
 
 > **⚠ 2026-12-17 晚第三次严重错误（in-run MG 层级损坏，必须读）**：v2 `qcu_mg_best_*` in-run 行被静默别名 bug 污染：CUDA null builder 只构建 A_ee^{-1}/A_oo，`clover_odd_inv` 别名 `clover_even_inv`；`92b889cb` 默认 symmetric BiCGStab 把它当 A_oo^{-1} → 垃圾粗空间 → FGMRES-GATE 关闭预条件（factor ~0.90），mu8/10 1600–1900 it/8–9 s，tuner 被迫选 mu35（L24 stout_laplace c128 4.28 s）；同库显式历史 cache 仅 51 it/1.943 s。v2 MG 数据作废；修复=`multigrid.cu` 强制 null 内层 `SYMMETRIC=0/EVEN=0` + `lattice_clover_bistabcg.h` alias fail-closed；v3 重测。**发布前强制自检**：`preconditioner_gate_events==0`、`gate_disabled=False`、native log 无 `FGMRES-GATE: preconditioner disabled`；若 `mu_post>=20` 胜出或 mu8/10 数千迭代，必须与显式 cache 同配置 A/B 核对（应 ~51–60 it/~2 s）后才可发布。证据 `logs/v202612172050.txt`、`aligned-results-v3`。**2026-12-18 默认值**：`mg_best` 已设为 qcu-mg 驱动（`mpi/solve_case.py --backend cuda`、`mpi/qcu_multigrid.py`、`simple/qcu_multigrid.py`、`refer/huzc/qcu_mg.py`）的默认配置：E20/grid4444/nv3/FGMRES+MR/mu-pre 0/mu-post 20/coarse-max-iter 8/coarse-tol 1e9/restart 5/in-run/`max-iter 5000`，solver target 5e-7(c64)/5e-9(c128) 与 gate 1e-6/1e-8 分离，c128 自动 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，MPI 入口与 `refer/huzc/qcu_mg.py` 默认 `--tune-solver`（`--no-tune-solver` 关闭）；kupl/torch 默认不变；显式传参仍可复现任意历史配置。**2026-12-20 更正：tune 默认关闭**（`PYQCU_TUNE` 未设置/0 即关闭，`solve_case --tune-solver` 默认改为关，需显式开启）。
 
+### 2026-12-22/23 补记：native MG levels=3/4、fused batch 与 setup 优化
+
+- CUDA `pyqcu.mrhs` 已支持 `levels=2/3/4` 的 fused multi-RHS batch V-cycle
+  （`DeepBatchScratch` 通用多层递归：fine/coarse MR、restrict/prolong、
+  coarse BiCGStab、c64/c128 混合层级），并放开局部 coarse extent 到 1
+  （L16×64 grid `1 1 1 4` 4-rank level4、L8×32 2-rank levels4 均 PASS）。
+- 多 rank 深层资产：level-1 用 distributed overlap-patch builder，深层可用
+  `PYQCU_MG_DEEP_LOCAL=1` rank-local path（无 global coarse gather）或全局
+  coarse gather；深层 null vectors 默认走原生 C++ 内层路径
+  `_deep_null_vectors_cpp`（局部单 rank ABI 上 `applyMultigridCoarseDslashWideQcu`
+  + `applyMultigridACoarseSolveQcu` + `local_orthogonalize`；
+  `PYQCU_MG_DEEP_INNER_CPP=0`/`PYQCU_MG_TRANSITION_INNER_CPP=0` 回退 torch
+  batched null），再用 C++ `applyMultigridBuildTransitionStencilQcu` 构建
+  33-tensor transition；deep null 默认 `nv_iters=1`。L16×32 2-rank levels=3
+  local deep 5.94 s→0.55 s、mrhs_init 10.14 s→3.77 s（levels=4 deep 0.78 s、
+  init 3.56 s），但 setup+solve 仍为 levels=2 3.85 s < levels=3 4.88 s ≈
+  levels=4 4.85 s，T6 总耗时下降趋势仍未满足；L24 2-rank 同配置（mu20）totals 105.08→131.11→136.00 s；mu4/mu8 与 `PYQCU_MG_COARSE_MU_PRE/POST`（仅粗层 MR 步数覆盖，需重建库）试验也未能降低 totals。`PYQCU_MG_SETUP_PROFILE=1` 现输出 level1 `exchange/gauge/ortho/clover/stencil/build`、`null_vectors` 与深层 `null/stencil` 分项（L24 levels=3：null 4.30 s、deep level2 null 0.34 s/stencil 3.60 s）。L24/L32 按 T7 生产矩阵（huzc 12SC / sush 3 时间片×4 spin=12 源、batch 1/4/8/12）各自 18 单元全部完成、真残差门全过（≤6.30e-9）且 CPU 对照全 PASS；L48 16GB/DCU 完整 12 源仍 OOM（QCU setup 151.1 s 成功，但 12+12 c128 源场+fine Clover 后仅余 208 MB 在 `lattice_clover_multigrid.h` solve 阶段 OOM；QUDA solve 完成后 `propagator_assemble` OOM）。按用户 2026-12-23“暂时妥协”决议：L48 T7/T8 使用更少源组 + `--skip-postprocess`（QCU/QUDA huzc 新增 `--source-count 1..12`，sush `--t-list 0` 单任务（4 spin 源）），QCU point/default 4 源 batch1 已 PASS（job 76390046：mrhs_init 165.55 s、solve 139.52 s、iterations [53,53,51,53]、残差 ≤2.83e-9、gate_events=0），4 源 batch4 solve OOM 留证 `data/tmp/t7/logs_failed/L48_qcu_point_default_mg_b4.compromise4.oom.log`；L48 18/18 单元（QCU 9 + QUDA 9，QUDA laplace-eigen default source2 / best source1 / mixed source4，其余 source4；均 `--skip-postprocess`）已全部完成并通过独立真残差门（max ≤6.07e-9）；L48 结果在 `docs/PyQCU_final_measurements_20261223.xlsx`（155366 bytes, sha256 `1ccd36bc…`）标记为 temporary compromise，不当作完整 12 源生产验收。T6 levels 2→3→4 总耗时下降趋势仍保留为待解决问题。`PYQCU_MG_DEEP_LOCAL=0` global gather 深层路径在 L24 2-rank solve 阶段出现 Bus error（未定位），默认 local deep 正常。
+- 生产 setup 优化已迁入 `pyqcu/cuda/multigrid/_distributed_legacy.py`：
+  CUDA 默认 `PYQCU_MG_DEMUX_GPU=1`（`PYQCU_MG_INRUN_HOST_DEMUX=1` 退回），
+  `PYQCU_MG_STENCIL_BATCH` 默认 32，`PYQCU_MG_NV_INNER_ATOL` 与
+  `PYQCU_MG_STENCIL_BATCH` 可调；L24 2-rank level2 setup 由 87.477 s 降至
+  10.444 s，L16×32 levels=3 setup 由 66.271 s 降至 10.143 s。
+- 实测（同配置 levels=2→3→4 total，setup+solve）：L16×32 2-rank
+  `23.579→33.586→33.393 s`（旧配置）；优化后 L24×64 2-rank
+  `104.470→137.307→140.308 s`；L32×64 4-rank
+  `204.127→258.640→270.994 s`；L8×32 2-rank `4.901→10.635→12.018 s`。
+  **总耗时未随层数下降，T6 趋势门未通过**，不得宣称生产级 best-MG 已完成。
+- KUPL mixed 多层级已修复：level-1 c64 coarse + 深层 c128（C++
+  `apply_level(1)` 走 c64 stencil），L8×32 2-rank dof8 levels=3/4 PASS
+  （init 8.591/8.425 s，solve 2.618/2.602 s，残差 ~2e-13）；L16 2-rank
+  levels=3 PASS（init 71.608 s，solve 22.647 s，与 CUDA 输出 rel 3.90e-11）。
+  KUPL homogeneous c128 levels=3/4 亦 PASS。Torch levels=3/4 在 CPU 上可过
+  （L8×32 dof8 init 81.761/76.995 s，solve 96.182/99.743 s），L16 Torch 未跑。
+
 ## 硬性要求 1：同端 solve 必须用同端 cache 生成器
 
 **这是原则问题，不是性能优化。** 任何后端的 MG solve 只能消费**该后端自己的**

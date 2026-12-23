@@ -400,6 +400,45 @@ __global__ void mrhs_bicgstab_rx_batch_kernel(
   }
 }
 
+// Mixed-precision fused BiCGStab update: c64 residual/direction vectors with
+// the c128 solution accumulator, matching bistabcg_give_r_x_mixed arithmetic.
+template <typename T, typename ScalarT>
+__global__ void mrhs_bicgstab_rx_mixed_batch_kernel(
+    LatticeComplex<ScalarT> *__restrict__ r,
+    LatticeComplex<T> *__restrict__ x,
+    const LatticeComplex<ScalarT> *__restrict__ p,
+    const LatticeComplex<ScalarT> *__restrict__ s,
+    const LatticeComplex<ScalarT> *__restrict__ t,
+    const LatticeComplex<ScalarT> *__restrict__ alpha,
+    const LatticeComplex<ScalarT> *__restrict__ omega, int n_rhs,
+    long long vec_stride, int lat_xyzt) {
+  const int b = blockIdx.y;
+  const int site = blockIdx.x * blockDim.x + threadIdx.x;
+  if (b >= n_rhs || site >= lat_xyzt) return;
+  const size_t base = static_cast<size_t>(b) *
+                      static_cast<size_t>(vec_stride) +
+                      static_cast<size_t>(site);
+  LatticeComplex<ScalarT> *rr = r + base;
+  LatticeComplex<T> *xx = x + base;
+  const LatticeComplex<ScalarT> *pp = p + base;
+  const LatticeComplex<ScalarT> *ss = s + base;
+  const LatticeComplex<ScalarT> *tt = t + base;
+  const LatticeComplex<ScalarT> alpha_s = alpha[b];
+  const LatticeComplex<ScalarT> omega_s = omega[b];
+  const LatticeComplex<T> alpha_v(static_cast<T>(alpha_s._data.x),
+                                  static_cast<T>(alpha_s._data.y));
+  const LatticeComplex<T> omega_v(static_cast<T>(omega_s._data.x),
+                                  static_cast<T>(omega_s._data.y));
+  for (int i = 0; i < _LAT_SC_ * lat_xyzt; i += lat_xyzt) {
+    rr[i] = ss[i] - tt[i] * omega_s;
+    const LatticeComplex<T> p_v(static_cast<T>(pp[i]._data.x),
+                                static_cast<T>(pp[i]._data.y));
+    const LatticeComplex<T> s_v(static_cast<T>(ss[i]._data.x),
+                                static_cast<T>(ss[i]._data.y));
+    xx[i] = xx[i] + p_v * alpha_v + s_v * omega_v;
+  }
+}
+
 template <typename T>
 __global__ void mrhs_mr_give_alpha_batch_kernel(
     const LatticeComplex<T> *num, const LatticeComplex<T> *den,

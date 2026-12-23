@@ -11,7 +11,10 @@ Physics and file convention (same as ``perambulator.beta6.41_mu-0.2334_ms-0.2030
   matching the tensor device).
 * For every source time ``t`` in ``t_list`` and every source eigenvector
   ``e`` in ``source_range`` a four-spin spin-diagonal right-hand side is
-  solved on the shared setup hierarchy ``pyqcu.mrhs``.  The four-spin
+  solved on the shared setup hierarchy ``pyqcu.mrhs``.  ``mrhs_batch<=4``
+  solves one ``(t, eigen)`` task per call; ``mrhs_batch`` 8/12 groups two or
+  three tasks (all tasks when smaller) into one multi-RHS source list with
+  explicit ``mrhs_solve[tasks=all]`` timing and ``batch_sizes`` reporting.  The four-spin
   solutions are contracted with all local sink eigenvectors above every local
   time slice through
   ``pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt``
@@ -85,6 +88,31 @@ def _mpi():
     return MPI.COMM_WORLD
 
 
+def _plan_batch_tasks(t_list, source_range, mrhs_batch, ne_sink):
+    """Return (tasks, use_task_groups, field_count) for mrhs batch planning.
+
+    Each (t_source, eigen_index, column) task owns four spin fields.  Batches
+    <=4 solve one task (4 fields) per mrhs call; batches >4 put all tasks in
+    one source list so tail-aware batching can group fields across tasks.
+    """
+    tasks = [
+        (int(t_source), int(eigen_index), column)
+        for t_source in t_list
+        for column, eigen_index in enumerate(source_range)
+    ]
+    for _t_source, eigen_index, _column in tasks:
+        if eigen_index < 0 or eigen_index >= int(ne_sink):
+            raise ValueError(
+                f"source eigen index {eigen_index} outside [0,{ne_sink})")
+    use_task_groups = int(mrhs_batch) > 4
+    field_count = 4 * len(tasks) if use_task_groups else 4
+    if int(mrhs_batch) > field_count:
+        raise ValueError(
+            f"--mrhs-batch {mrhs_batch} exceeds available source fields "
+            f"{field_count}")
+    return tasks, use_task_groups, field_count
+
+
 def _parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("conf_id", nargs="?", type=int, default=None,
@@ -116,7 +144,13 @@ def _parse_args(argv=None):
     p.add_argument("--cpu-gauge", action="store_true",
                    help="keep the input gauge on host for hierarchy setup")
     p.add_argument("--mrhs-batch", type=int, default=4,
-                   help="source group size (divisor of the 4 spin fields)")
+                   help="RHS fields per mrhs batch (1/4 per task; 8/12 group "
+                        "2/3 tasks across t/eigen columns)")
+    p.add_argument("--solver", choices=("multigrid", "bicgstab"),
+                   default="multigrid",
+                   help="native solver: Legacy-MG or standalone Clover BiCGStab")
+    p.add_argument("--mixed-precision", action="store_true",
+                   help="enable native c128 mixed-precision standalone BiCGStab")
     p.add_argument("--tune-solver", action=argparse.BooleanOptionalAction,
                    default=False,
                    help="tune outer/mu_pre/mu_post with real solves")
@@ -149,6 +183,9 @@ def _parse_args(argv=None):
     p.add_argument("--mu-post", type=int, default=20)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--save-h5", action="store_true")
+    p.add_argument("--skip-postprocess", action="store_true",
+                   help="T7 compromise: stop after solve/residual gate, "
+                        "skip contraction/save")
     args = p.parse_args(argv)
     if args.conf_id is None:
         args.conf_id = args.conf_id_opt
@@ -165,8 +202,12 @@ def _parse_args(argv=None):
             and int(args.stout_nstep) > 0):
         p.error("--cpu-gauge requires --gauge-already-smeared or "
                 "--stout-nstep 0")
-    if int(args.mrhs_batch) < 1 or 4 % int(args.mrhs_batch):
-        p.error("--mrhs-batch must divide 4 spin sources")
+    if int(args.mrhs_batch) < 1:
+        p.error("--mrhs-batch must be >= 1")
+    if args.solver != "multigrid" and args.tune_solver:
+        p.error("--tune-solver requires --solver multigrid")
+    if args.mixed_precision and args.solver != "bicgstab":
+        p.error("--mixed-precision requires --solver bicgstab")
     if int(args.tune_repeat) < 1 or float(args.tune_budget) <= 0.0:
         p.error("--tune-repeat must be >= 1 and --tune-budget > 0")
     return args
@@ -447,11 +488,16 @@ def main(argv=None) -> int:
             sync()
 
     _mem_report("after_gauge")
-    # Reuse one 4-spin source/output list for every (t, eigen) solve so
-    # sequential source slices do not accumulate torch-cached blocks that the
-    # native C++ cudaMallocAsync workspace cannot reuse.
-    fields_in = [torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
-                 for _ in range(4)]
+    # batch<=4 solves one (t, eigen) task (4 spin fields) at a time; batch>4
+    # groups all (t, eigen) tasks into one source list so 8/12-field batches
+    # can span tasks while keeping explicit timing/slicing attribution.
+    tasks, use_task_groups, field_count = _plan_batch_tasks(
+        args.t_list, args.source_range, args.mrhs_batch, ne_sink)
+    field_device = gauge.device if gauge.device.type == "cpu" else device
+    fields_in = [
+        torch.zeros((4, 3, *local_shape), dtype=dtype, device=field_device)
+        for _ in range(field_count)
+    ]
     fields_out = [torch.zeros_like(v) for v in fields_in]
     m = pyqcu.mrhs().give(
         local_fermion_out_list_in_SCxyzt=fields_out,
@@ -462,8 +508,10 @@ def main(argv=None) -> int:
         mrhs_batch=int(args.mrhs_batch), backend=args.backend,
         mass=float(args.mass), csw=float(args.csw),
         atol=float(args.tol), acceptance_atol=float(args.acceptance_tol),
-        max_iter=int(args.max_iter), solver="multigrid",
-        levels=int(args.levels), dof=tuple(args.dof),
+        max_iter=int(args.max_iter), solver=str(args.solver),
+        mixed_precision=bool(args.mixed_precision),
+        levels=(1 if args.solver == "bicgstab" else int(args.levels)),
+        dof=tuple(args.dof),
         mg_grid=tuple(args.mg_grid),
         nv_iters=int(args.nv_iters), nv_tol=float(args.nv_tol),
         restart=int(args.restart), coarse_max_iter=int(args.coarse_max_iter),
@@ -471,7 +519,16 @@ def main(argv=None) -> int:
         outer=str(args.outer), smoother=str(args.smoother),
         mu_pre=int(args.mu_pre), mu_post=int(args.mu_post),
         min_size=int(args.min_size), t_boundary=-1, seed=int(args.seed))
+    if args.mixed_precision:
+        os.environ["PYQCU_CLOVER_BISTABCG_MIXED"] = "1"
     timer.measure("mrhs_init", m.init)
+    if fields_in and fields_in[0].device != device:
+        for index in range(len(fields_in)):
+            fields_in[index] = fields_in[index].to(device)
+            fields_out[index] = fields_out[index].to(device)
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        _mem_report("after_fields_to_device")
     _mem_report("after_mrhs_init")
     conf = str(int(args.conf_id))
     destination = out_root_path / "light" / conf
@@ -490,9 +547,42 @@ def main(argv=None) -> int:
             for slot in range(4):
                 fields_in[slot][slot, :, :, :, :, local_source_t] = phi
 
+    def _prepare_group_tasks():
+        for tensor in fields_in:
+            tensor.zero_()
+        for task_index, (t_source, eigen_index, _column) in enumerate(tasks):
+            if t0 <= t_source < t1:
+                local_source_t = t_source - t0
+                phi = sink_eigs[local_source_t, eigen_index]
+                base = 4 * task_index
+                for slot in range(4):
+                    fields_in[base + slot][
+                        slot, :, :, :, :, local_source_t] = phi
+
+    def _save_t(t_source: int, local_out):
+        suffix = ".h5" if args.save_h5 else ".npy"
+        path = destination / f"t{int(t_source):03d}_{args.eigen_name}{suffix}"
+
+        def _save():
+            if args.save_h5:
+                return pyqcu.save_local_perambulator_in_tSSEE_to_hdf5_whole_perambulator_in_TSSEE(
+                    local_out, path, whole_lat_size=lat, grid_size=grid)
+            return pyqcu.save_local_perambulator_in_tSSEE_to_npy_whole_perambulator_in_TSSEE(
+                local_out, path, whole_lat_size=lat, grid_size=grid)
+
+        saved = timer.measure(f"save_perambulator[t={t_source}]", _save)
+        if rank == 0 and saved is not None:
+            print(
+                f"SAVED {path} shape={tuple(local_out.shape)} "
+                f"(global [T,4,4,{ne_sink},{ne_total}])",
+                flush=True)
+
     tune_payload = None
     if args.tune_solver:
-        _prepare_source(int(args.t_list[0]), int(args.source_range[0]))
+        if use_task_groups:
+            _prepare_group_tasks()
+        else:
+            _prepare_source(int(args.t_list[0]), int(args.source_range[0]))
         comm.Barrier()
         _sync_cuda()
         tune_started = perf_counter()
@@ -522,76 +612,143 @@ def main(argv=None) -> int:
             out_tune.write_text(_json.dumps(tune_payload, indent=2,
                                             default=str))
     try:
-        for t_source in args.t_list:
-            local_out = torch.zeros(
-                (lt, 4, 4, ne_sink, ne_total),
-                dtype=dtype, device=device)
-            owner_t = t0 <= int(t_source) < t1
-            local_source_t = int(t_source) - t0 if owner_t else 0
-            for column, eigen_index in enumerate(args.source_range):
-                eigen_index = int(eigen_index)
-                if eigen_index < 0 or eigen_index >= ne_sink:
-                    raise ValueError(
-                        f"source eigen index {eigen_index} outside [0,{ne_sink})")
-                _prepare_source(int(t_source), eigen_index)
-                solve_label = f"mrhs_solve[t={t_source},eigen={eigen_index}]"
-                comm.Barrier()
-                _sync_cuda()
-                _mem_report(f"before_solve[t={t_source},eigen={eigen_index}]")
-                started = perf_counter()
-                m.run()
-                _sync_cuda()
-                comm.Barrier()
-                solve_seconds = perf_counter() - started
-                timer.add(solve_label, solve_seconds)
-                _mem_report(f"after_solve[t={t_source},eigen={eigen_index}]")
-                report = getattr(m, "last_report", None) or {}
-                sources = report.get("sources", [])
-                relative_values = [
-                    row.get("relative_residual") for row in sources]
-                if any(value is None for value in relative_values):
-                    raise RuntimeError(
-                        f"t={t_source} eigen={eigen_index}: native residual "
-                        f"missing from last_report rows={sources}")
-                if any(float(value) > float(args.acceptance_tol)
-                       for value in relative_values):
-                    raise RuntimeError(
-                        f"t={t_source} eigen={eigen_index}: residual gate "
-                        f"{args.acceptance_tol} failed: {relative_values}")
-                if rank == 0:
-                    print(
-                        f"PYQCU_REF_SOLVE t={t_source} eigen={eigen_index} "
-                        f"seconds={solve_seconds:.6f} "
-                        f"mode={report.get('mode')} "
-                        f"iterations={[row.get('iterations') for row in sources]} "
-                        f"relative_residual={relative_values}",
-                        flush=True)
+        if use_task_groups:
+            local_outs = {
+                int(t_source): torch.zeros(
+                    (lt, 4, 4, ne_sink, ne_total),
+                    dtype=dtype, device=device)
+                for t_source in args.t_list
+            }
+            _prepare_group_tasks()
+            comm.Barrier()
+            _sync_cuda()
+            _mem_report("before_solve[tasks=all]")
+            started = perf_counter()
+            m.run()
+            _sync_cuda()
+            comm.Barrier()
+            solve_seconds = perf_counter() - started
+            timer.add("mrhs_solve[tasks=all]", solve_seconds)
+            _mem_report("after_solve[tasks=all]")
+            report = getattr(m, "last_report", None) or {}
+            sources = report.get("sources", [])
+            gate_values = [row.get("preconditioner_gate_events")
+                           for row in sources
+                           if row.get("preconditioner_gate_events") is not None]
+            gate_events = max(gate_values) if gate_values else None
+            if len(sources) != 4 * len(tasks):
+                raise RuntimeError(
+                    f"grouped solve returned {len(sources)} source rows, "
+                    f"expected {4 * len(tasks)}")
+            relative_values = [
+                row.get("relative_residual") for row in sources]
+            if any(value is None or not math.isfinite(float(value))
+                   for value in relative_values):
+                raise RuntimeError(
+                    f"grouped solve missing/non-finite residual rows={sources}")
+            if any(float(value) > float(args.acceptance_tol)
+                   for value in relative_values):
+                raise RuntimeError(
+                    f"grouped solve residual gate {args.acceptance_tol} "
+                    f"failed: {relative_values}")
+            if rank == 0:
+                print(
+                    f"PYQCU_REF_SOLVE tasks={len(tasks)} "
+                    f"seconds={solve_seconds:.6f} "
+                    f"mode={report.get('mode')} "
+                    f"mrhs_batch={report.get('mrhs_batch')} "
+                    f"batch_sizes={report.get('batch_sizes')} fused={report.get('fused_multi_rhs_kernel')} native={report.get('native_multi_rhs_kernel')} "
+                    f"iterations={[row.get('iterations') for row in sources]} "
+                    f"relative_residual={relative_values} "
+                    f"gate_events={gate_events} "
+                    f"gate_disabled={None if gate_events is None else bool(gate_events)}",
+                    flush=True)
+            for task_index, (t_source, eigen_index, column) in enumerate(tasks):
+                if args.skip_postprocess:
+                    continue
+                base = 4 * task_index
                 local_partial = timer.measure(
                     f"contraction[t={t_source},eigen={eigen_index}]",
                     pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt,
-                    fields_out, sink_eigs)
-                local_out[..., column] = local_partial[..., 0]
+                    fields_out[base:base + 4], sink_eigs)
+                local_outs[t_source][..., column] = local_partial[..., 0]
                 del local_partial
                 if device.type == "cuda":
                     torch.cuda.empty_cache()
                 _mem_report(
                     f"after_contraction[t={t_source},eigen={eigen_index}]")
-            suffix = ".h5" if args.save_h5 else ".npy"
-            path = destination / f"t{int(t_source):03d}_{args.eigen_name}{suffix}"
-
-            def _save():
-                if args.save_h5:
-                    return pyqcu.save_local_perambulator_in_tSSEE_to_hdf5_whole_perambulator_in_TSSEE(
-                        local_out, path, whole_lat_size=lat, grid_size=grid)
-                return pyqcu.save_local_perambulator_in_tSSEE_to_npy_whole_perambulator_in_TSSEE(
-                    local_out, path, whole_lat_size=lat, grid_size=grid)
-
-            saved = timer.measure(f"save_perambulator[t={t_source}]", _save)
-            if rank == 0 and saved is not None:
-                print(
-                    f"SAVED {path} shape={tuple(local_out.shape)} "
-                    f"(global [T,4,4,{ne_sink},{ne_total}])",
-                    flush=True)
+            if not args.skip_postprocess:
+                for t_source in args.t_list:
+                    _save_t(int(t_source), local_outs[int(t_source)])
+        else:
+            for t_source in args.t_list:
+                local_out = torch.zeros(
+                    (lt, 4, 4, ne_sink, ne_total),
+                    dtype=dtype, device=device)
+                owner_t = t0 <= int(t_source) < t1
+                local_source_t = int(t_source) - t0 if owner_t else 0
+                for column, eigen_index in enumerate(args.source_range):
+                    eigen_index = int(eigen_index)
+                    if eigen_index < 0 or eigen_index >= ne_sink:
+                        raise ValueError(
+                            f"source eigen index {eigen_index} outside [0,{ne_sink})")
+                    _prepare_source(int(t_source), eigen_index)
+                    solve_label = f"mrhs_solve[t={t_source},eigen={eigen_index}]"
+                    comm.Barrier()
+                    _sync_cuda()
+                    _mem_report(f"before_solve[t={t_source},eigen={eigen_index}]")
+                    started = perf_counter()
+                    m.run()
+                    _sync_cuda()
+                    comm.Barrier()
+                    solve_seconds = perf_counter() - started
+                    timer.add(solve_label, solve_seconds)
+                    _mem_report(f"after_solve[t={t_source},eigen={eigen_index}]")
+                    report = getattr(m, "last_report", None) or {}
+                    sources = report.get("sources", [])
+                    gate_values = [row.get("preconditioner_gate_events")
+                                   for row in sources
+                                   if row.get("preconditioner_gate_events") is not None]
+                    gate_events = max(gate_values) if gate_values else None
+                    relative_values = [
+                        row.get("relative_residual") for row in sources]
+                    if any(value is None or not math.isfinite(float(value))
+                           for value in relative_values):
+                        raise RuntimeError(
+                            f"t={t_source} eigen={eigen_index}: native residual "
+                            f"missing or non-finite in last_report "
+                            f"rows={sources}")
+                    if any(float(value) > float(args.acceptance_tol)
+                           for value in relative_values):
+                        raise RuntimeError(
+                            f"t={t_source} eigen={eigen_index}: residual gate "
+                            f"{args.acceptance_tol} failed: {relative_values}")
+                    if rank == 0:
+                        print(
+                            f"PYQCU_REF_SOLVE t={t_source} eigen={eigen_index} "
+                            f"seconds={solve_seconds:.6f} "
+                            f"mode={report.get('mode')} "
+                            f"iterations={[row.get('iterations') for row in sources]} "
+                            f"relative_residual={relative_values} "
+                            f"gate_events={gate_events} "
+                            f"gate_disabled={None if gate_events is None else bool(gate_events)}",
+                            flush=True)
+                    if args.skip_postprocess:
+                        if device.type == "cuda":
+                            torch.cuda.empty_cache()
+                        continue
+                    local_partial = timer.measure(
+                        f"contraction[t={t_source},eigen={eigen_index}]",
+                        pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt,
+                        fields_out, sink_eigs)
+                    local_out[..., column] = local_partial[..., 0]
+                    del local_partial
+                    if device.type == "cuda":
+                        torch.cuda.empty_cache()
+                    _mem_report(
+                        f"after_contraction[t={t_source},eigen={eigen_index}]")
+                if not args.skip_postprocess:
+                    _save_t(int(t_source), local_out)
     finally:
         timer.measure("mrhs_end", m.end)
     _sync_cuda()
@@ -602,10 +759,16 @@ def main(argv=None) -> int:
         backend=args.backend, lattice=list(lat), grid=list(grid),
         local_shape=list(local_shape), dtype=str(args.dtype),
         mass=float(args.mass), csw=float(args.csw), tol=float(args.tol),
-        levels=int(args.levels), dof=list(args.dof),
+        solver=str(args.solver), mixed_precision=bool(args.mixed_precision),
+        levels=(1 if args.solver == "bicgstab" else int(args.levels)),
+        dof=list(args.dof),
         mg_grid=list(args.mg_grid), t_list=[int(v) for v in args.t_list],
         source_range=[int(v) for v in args.source_range],
-        mrhs_batch=int(args.mrhs_batch), outer=str(m.outer),
+        mrhs_batch=int(args.mrhs_batch),
+        skip_postprocess=bool(args.skip_postprocess),
+        mrhs_task_grouped=bool(use_task_groups),
+        mrhs_task_count=int(len(tasks)),
+        outer=str(m.outer),
         mu_pre=m.mu_pre, mu_post=m.mu_post,
         tune_winner=(None if tune_payload is None
                      else tune_payload.get("best_label")),

@@ -76,6 +76,55 @@ iteration count and full-operator relative residual; the older L24
 `140.478 s` vs `150.289 s` measurement is the pre-fusion group path and is
 kept only as the setup/object-reuse baseline.
 
+**2026-12-22 production status update**: (1) CUDA standalone mixed-precision
+BiCGStab (`PYQCU_CLOVER_BISTABCG_MIXED=1`, c128 inputs) with `mrhs_batch>1`
+now uses a true fused multi-RHS path: c64 gauge/Clover mirror, c64 batched
+Krylov vectors/scalars, batched MPI halo/dots, and c128 reliable-update
+true-residual batches; report rows carry `native_multi_rhs_kernel=True` and a
+mixed scope string.  L8 2-rank and L16 4-rank batch=1/4/8/12 outputs agree
+with single-source solves to ~1e-10.  (2) CUDA Legacy-MG `levels=2/3/4` with
+`PYQCU_MG_COARSE_C64=1` and optional `PYQCU_MG_FINE64=1` is wired through the
+same fused batch FGMRES/V-cycle path: generic `DeepBatchScratch` recursion
+covers restrict/prolong, batched coarse MR smoothing and coarse BiCGStab for
+all levels; multi-rank assets use the distributed overlap-patch level-1
+builder plus either a global coarse gather or the opt-in rank-local deep
+path (`PYQCU_MG_DEEP_LOCAL=1`).  Deep transition null vectors default to the
+native coarse inner path (`_deep_null_vectors_cpp`: per-column inverse
+iteration with `applyMultigridCoarseDslashWideQcu` /
+`applyMultigridACoarseSolveQcu` on a temporary single-rank local ABI and
+`local_orthogonalize`; opt out with `PYQCU_MG_DEEP_INNER_CPP=0` or
+`PYQCU_MG_TRANSITION_INNER_CPP=0` to use batched torch null vectors), followed
+by the C++ `applyMultigridBuildTransitionStencilQcu` builder.  On L16×32
+2-rank levels=3 this cut local deep setup from 5.94 s to 0.55 s and
+`mrhs_init` from 10.14 s to 3.77 s (levels=4 local deep 0.78 s, init
+3.56 s); levels=2/3/4 setup+solve is 3.85/4.88/4.85 s, so the total-time
+trend is still not decreasing.  On L24×64 2-rank (batch=4, mu_post=20) it cut
+levels=3 local deep from 10.6–11.1 s to 4.05 s (`mrhs_init` 21.19→14.92 s,
+solve 116.19 s) and levels=4 local deep from 11.4–11.6 s to 4.41 s
+(`mrhs_init` 21.60→15.45 s, solve 120.55 s); mu_post=20 totals remain
+105.08/131.11/136.00 s for levels=2/3/4.  L24 mu_post=4/8 sweeps and
+coarse-level smoothing overrides (`PYQCU_MG_COARSE_MU_PRE/POST`) also failed
+to lower the deeper-level totals (records in `logs/v20261223.txt`), so the
+levels 2→3→4 total-time trend gate remains unmet.  Local coarse extents down
+to 1 are supported after the Python geometry check was relaxed.  Measured
+levels=3/4 totals did **not** decrease relative to levels=2 on L8/L16/L24/L32,
+so the T6 total-time trend gate remains unmet (see
+`logs/v20261223.txt`).  (3) Multi-rank setup optimizations migrated into the
+shipped builder: `PYQCU_MG_NV_INNER_ATOL`, `PYQCU_MG_STENCIL_BATCH` (default
+32), `PYQCU_MG_DEMUX_GPU=1` default for CUDA in-run builders
+(`PYQCU_MG_INRUN_HOST_DEMUX=1` opt-out), and deep transition null iterations
+defaulting to 1 (`PYQCU_MG_DEEP_NV_ITERS`).  (4) Remaining explicit gaps:
+KUPL mixed hierarchies with levels>=3 use level-1 c64 assets with deeper
+c128 transitions (the native KUPL class applies level 1 through the c64
+coarse operator and deeper levels through the generic c128 stencil path).
+L8×32 2-rank dof=(12,8,8,8) mixed levels=3/4 pass with init 8.591/8.425 s,
+solve 2.618/2.602 s and residual ~2e-13; homogeneous c128 levels=3/4 also
+pass (init 13.836/10.290 s, solve 2.483/2.468 s); Torch
+levels>=3 multi-rank LegacyMultigrid is very slow on CPU but functional:
+L8×32 2-rank levels=3 with dof=(12,8,8,8) completed init 81.761 s and
+solve 96.182 s with residual 3.35e-10–3.98e-10; levels=4 with min_size=1
+completed init 76.995 s and solve 99.743 s with residual 3.46e-10–4.12e-10.  Do not claim these gaps are production-ready.
+
 `mrhs_batch=1` runs one independent native call per source
 (`mode="single_source_fallback"`).  `mrhs_batch>1` opens one persistent
 `QcuSession` per group (`mode="mrhs_shared_setup"`,
@@ -297,7 +346,7 @@ m.give(
     whole_lat_size=(24, 24, 24, 64),
     grid_size=(1, 1, 1, 4),
     qcu_verbose=0, mrhs_verbose=0,
-    mrhs_batch=2,                               # divisor of len(inputs)
+    mrhs_batch=2,                               # <= len(inputs); tail may be shorter
     backend="torch", mass=-0.277, csw=1.160920226,
     atol=5e-9, acceptance_atol=1e-8, max_iter=5000,
     levels=2, dof=(12, 20), mg_grid=(4, 4, 4, 4),
@@ -310,7 +359,7 @@ m.run()                                         # same hierarchy, rerun
 m.end()                                         # release intermediates, NOT given data
 ```
 
-`mrhs_batch` defaults to `4` and must be a positive divisor of the source-list length; `1` selects the
+`mrhs_batch` defaults to `4` and must be a positive integer <= the source-list length; groups of at most `mrhs_batch` are formed from the start and a non-divisible final group is allowed as a shorter tail (for example, 12 sources with `mrhs_batch=8` runs groups of 8 and 4; the report records `batch_sizes`). `1` selects the
 single-source fallback (`mode="single_source_fallback"`).  Torch runs the
 public Legacy-MG implementation with optional `support_parity=True`,
 `outer="bicgstab"|"ca-gcr"|"fgmres"`, `mu_pre`/`mu_post`,
@@ -360,8 +409,9 @@ residuals 3.55e-9–5.57e-9).  The two C2 pickle outputs agree at
 session/object-lifecycle amortization only; every source still runs the
 single-RHS native MG solver (`native_multi_rhs_kernel=False`).
 
-`mrhs_batch` semantics (native and Torch): a positive divisor of the source
-list length.  `mrhs_batch=1` keeps independent per-source runtime
+`mrhs_batch` semantics (native and Torch): a positive integer <= the source
+list length; the last group may be shorter than `mrhs_batch` (the report
+exposes `batch_sizes`).  `mrhs_batch=1` keeps independent per-source runtime
 transactions (`mode="single_source_fallback"`,
 `batch_grouping="independent_single_source_transactions"`); `mrhs_batch > 1`
 opens one persistent `QcuSession` per group (`mode="mrhs_shared_setup"`,
@@ -730,3 +780,45 @@ captures the PyTorch stack cache that remains allocated; both are listed):
   t0 (`source_seconds` sum 71.146 s, mean 5.929 s; iterations mean 639.4), mixed
   precision per-source sum 58.935 s / mean 4.911 s is **1.207× faster** on the
   same 12 single-component point sources (iterations mean 673.8; all PASS).
+
+**2026-12-23 T7 measurement status**: the 12-source single-time-slice T7
+protocol (huzc point/wall 12SC, sush laplace-eigen 3 time slices x 4 spin =
+12 sources; L24 2-rank, L32 4-rank, L48 8-rank; c128; stout 1/0.125; tol 5e-9;
+acceptance 1e-8; QCU batches 1/4/8/12) completed all 18 L24 and all 18 L32
+cells (36 cells; QCU 72 batch runs + QUDA 18 cells) with all independent true
+residual gates passing (`max_true_residual` <= 6.30e-9) and all 27+27 CPU
+comparisons (QUDA vs QCU and same-side cross-solver) passing (max rel_l2
+1.06e-7 / 4.88e-8).  L48 remains blocked by 16 GB/DCU memory at the full 12-source protocol: after
+fixing the distributed stencil-builder argument order (`window=8`,
+`batch_size=PYQCU_MG_STENCIL_BATCH`, L48 uses 1 plus
+`PYQCU_MG_STENCIL_NO_DUAL_BATCH=1`) and deferring source fields under
+`--cpu-gauge`, L48 QCU point/default batch-1 setup completed (`mrhs_init`
+151.1-165.6 s), but solve with 12+12 c128 source/output fields OOMed in
+`lattice_clover_multigrid.h:5075`/`5071` with only 208 MB free
+(log archived under `data/tmp/t7/logs_failed/L48_qcu_point_default_mg_b1.solve_oom.log`).
+QUDA L48 point/default completed tuning/load_gauge/warmup/invert (true
+residual <=4.92e-9) but OOMed in postprocessing `propagator_assemble` while
+QUDA holds ~9.97 GiB.  Failed logs are archived under
+`data/tmp/t7/logs_failed/`.
+
+Per the user's 2026-12-23 temporary-compromise decision ("暂时妥协"), T7/T8
+L48 cells use fewer source components and skip propagator postprocessing
+(`--skip-postprocess` skips propagator assembly, contraction and save).
+huzc QCU/QUDA and sush QUDA drivers gained `--source-count`; QCU huzc uses
+4 sources batch 1, sush laplace-eigen uses `--t-list 0` (1 task = 4 spin
+fields), and QUDA huzc uses 4 sources while QUDA laplace-eigen uses 4
+(mixed), 2 (default_mg), or 1 (best_mg) spin sources as required by 16 GB
+memory.  All 18 L48 cells (9 QCU + 9 QUDA) now pass their independent true
+residual gate (max 6.07e-9; QUDA max 4.98e-9) and produce parsed logs; L48
+rows are marked "temporary compromise" in
+`docs/PyQCU_final_measurements_20261223.xlsx` (155366 bytes, sha256
+`1ccd36bc...`; generated by `refer/huzc/collect_t7.py` +
+`refer/huzc/make_final_workbook.py`).  Known L48 compromise OOM evidence:
+QCU point/default 4-source batch4 (`mrhs_multigrid.cu:29`), QCU best-MG
+fresh-tune followed by solve (`lattice_clover_multigrid.h:7462/7463`; cached
+winner reruns pass), QUDA laplace default source4 and best source2 warmup
+OOM; logs archived under `data/tmp/t7/logs_failed/`.  Full 12-source L48 and
+post-solve propagator operations remain documented 16 GB/DCU memory gaps.
+L48 has no CPU solution comparison because postprocessing/save is skipped;
+L24/L32 retain all 54 solution comparisons.  T6 levels 2->3->4 total-time
+trend remains an open item per user decision.
