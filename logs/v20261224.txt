@@ -1,0 +1,27 @@
+# PyQCU 2026-12-24 缺口记录（bug51）
+
+当前阶段只记录缺口，暂不解决；基线标签 `stab88`（工作簿 `docs/PyQCU_final_measurements_20261223.xlsx`，250612 bytes，sha256 `20e881dcefef4b62e68a2b9921128aefe118338eb19aede941c8ac04be611510`，17 表，含 14_QUDA_Config / 15_QCU_Config / 16_Peak_Memory_Method）。
+
+## 1. qcu-mg 加速不显著（stab88）
+- T6 levels=2→3→4 总耗时在 L8/L16/L24/L32 均未下降（L24 2-rank 105.08→131.11→136.00 s；L32 4-rank 204.127→258.640→270.994 s；L16/L8 同样未下降），T6 仍为待解决问题。
+- 同源数 12 源、最佳 batch 下 QCU MG 相对 QCU 混合精度 BiCGStab 加速有限：L24 point default/best 3.11/3.09 s/源 vs mixed 3.23 s/源（约 4%）；L32 point 5.85/5.18 vs 6.46 s/源（约 9%/20%）；wall/laplace 类似；未达到显著 MG 加速。
+- 结论：QCU MG 尚未证明相对 QCU 混合精度 BiCGStab 的显著加速，作为缺口保留。
+
+## 2. 没有配置出 QUDA-MG 的真正最优求解设置
+- 当前 T7/T8 QUDA MG 行使用 2-level reference MG：`mg-block 2 2 2 2`、`nvec=6`、`nu_pre=0`、`nu_post=8/16`、huzc `--mrhs 1`（顺序 RHS）；与 QCU MG（`mg-grid 4 4 4 4`、`dof 12 20`、`mu_post 20`、FGMRES/MR）差异大，且 QUDA MG 慢于 QUDA mixed BiCGStab（如 L32 point MG 11.31–14.69 s/源 vs mixed 3.69 s/源；L48 point 4 源 MG 30.34–37.08 s/源 vs mixed 21.88 s/源）。
+- 尝试统一 `mg-block 4 4 4 4`（L48 point default MG，nvec12，mrhs4，smoother mr，nu_post8，job 76449718）失败：QUDA 报 `Coarse Nc = 12 has not been instantiated`；当前 QUDA 构建 `QUDA_MULTIGRID_NVEC_LIST=6,24,32` 仅编译 coarseColor 3/6/24/32，block4 需要 coarseColor12。已启动带 `QUDA_MULTIGRID_NVEC_LIST=6,12,24,32` 的重建（`quda-install-full-nvec12`），按用户“暂不解决”指示已停止，未完成/未验证。
+- 结论：尚未找到/验证 QUDA MG 真正最优配置，也未证明 QUDA MG 相对 QUDA mixed BiCGStab 有加速；作为缺口保留。
+
+## 3. 满血 QCU 与满血 QUDA 的真正多维度比拼失败
+- 源数/配置未完全对齐：L24/L32 为 12 源，L48 暂时妥协为 4/2/1 源（QUDA laplace default 2、best 1）；QUDA MG huzc `--mrhs 1` vs mixed `--mrhs 6`；QCU mixed 最佳 batch4 vs QUDA mrhs6；L48 mixed QCU batch1 顺序 fallback vs QUDA 一次批解 4 RHS；QUDA MG 配置未调优且不支持 block4；因此当前 54 单元矩阵不能作为满血 QCU vs 满血 QUDA 的真正多维度公平比拼。
+- 峰值显存测量不准确：旧日志只有阶段边界 `PYQCU_REF_MEM`/`QUDA_REF_MEM` 快照，非连续峰值，可能漏掉 solve 内瞬时 workspace，且 L24/L32 QUDA min_free 可能落在 postprocess contraction；QUDA `Device memory used` 是 QUDA 内部 allocator 峰值，与进程 `total-min_free` 不同口径。已实现 10 ms 连续采样器（QCU 验证 L48 point mixed solve peak 15,676.7 MiB vs legacy snapshot 15,271.3 MiB，9149 samples；QUDA 线程采样受 GIL 影响仅 2–4 样本，hipMemGetInfo 线程测试 job 76450429 通过，QUDA 驱动已改用 hipMemGetInfo 但尚未重测验证）；旧值已标 `legacy_stage_snapshot`，全矩阵尚未用连续采样器重测。
+- 结论：满血 QCU 与满血 QUDA 的真正多维度比拼尚未完成，作为缺口保留；需要统一源数/批处理/MG 配置并重测连续峰值显存后再比较。
+
+## 4. 当前未完成与原本计划完成项（暂不解决）
+- T6：levels=2→3→4 总耗时下降趋势未达标，保留待解决。
+- QUDA MG：真正最优配置（block4/coarseColor12、nvec/levels/mrhs/smoother 调优、与 mixed 同批处理对比）未完成；重建已停止。
+- L48：完整 12 源与 propagator 后处理仍受 16 GB/DCU 显存限制；当前 18 单元为 temporary compromise（4/2/1 源 + `--skip-postprocess`），无 L48 CPU 解对照。
+- 峰值显存：全 54 单元尚未用连续采样器重测；QUDA hipMemGetInfo 采样器未重测验证；旧快照值仅作 legacy 记录。
+- 满血 QCU vs 满血 QUDA 多维度公平比拼：未完成（源数、批处理、MG 配置、峰值显存口径均未完全对齐）。
+- T7/T8：当前工作簿与证据已归档纠错版，但受上述缺口影响，不能宣称完整生产验收；T9 0.5.3 已发布（PyPI/RTD），发布门与后续修复需另行决议。
+- 当前队列为空；QUDA 重建进程已停止；本阶段仅记录缺口，不继续解决。

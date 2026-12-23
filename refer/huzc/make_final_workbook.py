@@ -140,9 +140,32 @@ def _memory_config(run: dict) -> str:
             f"skip_postprocess={_skip_flag(run)}")
 
 
+def _peak_fields(run: dict) -> dict:
+    method = run.get("peak_method") or "legacy_stage_snapshot"
+    solve = run.get("solve_peak_used_bytes")
+    post = run.get("postprocess_peak_used_bytes")
+    whole = run.get("whole_peak_used_bytes")
+    legacy = run.get("peak_used_bytes")
+    alloc = run.get("torch_max_allocated_bytes")
+    reserved = run.get("torch_max_reserved_bytes")
+    def mib(v):
+        return (v / 2 ** 20) if v is not None else None
+    return {
+        "peak_method": method,
+        "solve_peak_MiB": mib(solve),
+        "postprocess_peak_MiB": mib(post),
+        "whole_peak_MiB": mib(whole),
+        "torch_max_allocated_MiB": mib(alloc),
+        "torch_max_reserved_MiB": mib(reserved),
+        "peak_phase": run.get("peak_phase"),
+        "peak_samples": run.get("peak_samples"),
+        "legacy_snapshot_peak_MiB": mib(legacy),
+        "effective_peak_MiB": mib(solve if solve is not None else legacy),
+    }
+
+
 def _peak_mib(run: dict):
-    peak = run.get("peak_used_bytes")
-    return (peak / 2 ** 20) if peak else None
+    return _peak_fields(run)["effective_peak_MiB"]
 
 
 def _comparison_group(run: dict) -> str:
@@ -191,6 +214,7 @@ def main() -> int:
         ["QCU vs QUDA mixed_bicgstab", "L24/L32 source_count=12, gauge/LIME+stout, mass/csw, boundary, tolerance and c128 true-residual gate are aligned (CPU solutions PASS); batching/precision implementation are not identical: QCU best batch=4 fused G40 c64-Krylov+c128-reliable-residual, QUDA --mrhs 6 single-precision sloppy matvec. With QCU best batch4 the per-source gap is ~1.2-1.8x (not the ~2.3-3.8x produced by the earlier max-batch=12 selection; L32 mixed batch12=162.26s vs batch4=77.50s). L48 huzc mixed QCU batch1 is sequential single_source_fallback (source_count=4) while QUDA solves 4 RHS in one --mrhs 6 call; L48 mixed timings are therefore not batch-aligned either."],
         ["Per-source average", "solve_s_per_source = solve_s / source_count is listed in 02_Summary_Matrix, 03_Details, 05_Iterations_Residual, 13_QUDA_QCU_Ratio and 12_Chart_Data. setup_s and total_s are process-level and are NOT divided by source_count (MG setup is not proportional to sources)"],
         ["Peak-memory alignment", "peak_used_MiB = device_total - min_free from the same torch.cuda.mem_get_info snapshots for QCU and QUDA (QUDA device_memory_used_MiB listed separately). Peak memory depends on source_count, batch/mrhs and solver setup: 02/03/06/12/14 record source_count and memory_config; representative rows use the same selected run as solve_s_per_source. Charts split full-protocol 12-source vs L48 4-source compromise; L48 2/1-source QUDA laplace rows are listed separately and excluded from L48 charts; 13_QUDA_QCU_Ratio computes peak_ratio ONLY for same-source-count same-protocol pairs (UNALIGNED rows blank). Do NOT compare peak memory across different source_count/config classes."],
+        ["Peak-memory accuracy", "Legacy logs only have stage-boundary PYQCU_REF_MEM/QUDA_REF_MEM snapshots (peak_method=legacy_stage_snapshot): these are NOT continuous peaks, can miss transient solve workspace and can include postprocess contraction; legacy_snapshot_peak_MiB is kept separately and must not be treated as accurate. New driver runs emit PYQCU_REF_PEAK/QUDA_REF_PEAK from a 10 ms continuous torch.cuda.mem_get_info sampler around init/tune/solve/postprocess plus torch max_memory_allocated/reserved; for those runs peak_used_MiB uses solve-phase peak (peak_method=continuous_sampler_10ms), and solve/postprocess/whole peaks are listed separately. QUDA Device memory used is QUDA's internal allocator peak, not total process peak. See 16_Peak_Memory_Method."],
         ["Fixed solver conditions", "c128, stout 1x0.125 dir_ignore=4, mass=-0.277, "
          "csw=1.160920226, tol=5e-9, acceptance=1e-8, t_boundary=-1 (shared "
          "T7 protocol constants; not repeated in per-run timing summaries)"],
@@ -227,7 +251,9 @@ def main() -> int:
                                              "MISSING", None, None, None, None,
                                              None, None, None, None,
                                              "MISSING", None, "MISSING", None,
-                                             None, None])
+                                             None, None, None, None, None,
+                                             None, None, None, None, None,
+                                             None])
                         continue
                     st = _stage_summary(chosen)
                     its = _num_list(chosen.get("iterations"))
@@ -236,8 +262,7 @@ def main() -> int:
                         max_res = max(float(v) for v in res if v is not None)
                     except Exception:
                         max_res = chosen.get("max_true_residual")
-                    peak = chosen.get("peak_used_bytes")
-                    peak_mib = (peak / 2 ** 20) if peak else None
+                    peak_mib = _peak_fields(chosen)["effective_peak_MiB"]
                     gates = chosen.get("gate_events") or []
                     if chosen.get("kind") == "quda":
                         gates = ["n/a"]
@@ -258,6 +283,15 @@ def main() -> int:
                          if _source_count(chosen) else None),
                         _memory_config(chosen),
                         chosen.get("device_memory_used_mib"),
+                        _peak_fields(chosen)["peak_method"],
+                        _peak_fields(chosen)["solve_peak_MiB"],
+                        _peak_fields(chosen)["postprocess_peak_MiB"],
+                        _peak_fields(chosen)["whole_peak_MiB"],
+                        _peak_fields(chosen)["torch_max_allocated_MiB"],
+                        _peak_fields(chosen)["torch_max_reserved_MiB"],
+                        _peak_fields(chosen)["peak_phase"],
+                        _peak_fields(chosen)["peak_samples"],
+                        _peak_fields(chosen)["legacy_snapshot_peak_MiB"],
                     ])
     ws = wb.create_sheet("02_Summary_Matrix")
     _sheet_style(ws, "54-cell summary matrix (raw inventory; alignment in columns)",
@@ -265,15 +299,20 @@ def main() -> int:
                  "representative QCU batch is the best measured batch (highest source_count then minimum solve_s); "
                  "source_count and alignment_note state whether the row belongs to "
                  "the full 12-source protocol or L48 temporary compromise; do not "
-                 "compare solve/total/peak across different source_count values.",
-                 ncols=21)
+                 "compare solve/total/peak across different source_count values; "
+                 "peak_method distinguishes continuous sampler from legacy stage "
+                 "snapshots.", ncols=30)
     headers = ["lattice", "backend", "source", "solver", "batch_or_mode",
                "log", "setup_s", "solve_s", "total_s", "iterations",
                "max_true_residual", "peak_used_MiB", "gate_events",
                "setup_plus_solve_s", "residual_gate_formula",
                "compromise_marker", "source_count", "alignment_note",
                "solve_s_per_source", "memory_config",
-               "quda_device_used_MiB"]
+               "quda_device_used_MiB", "peak_method",
+               "solve_peak_used_MiB", "postprocess_peak_used_MiB",
+               "whole_peak_used_MiB", "torch_max_allocated_MiB",
+               "torch_max_reserved_MiB", "peak_phase", "peak_samples",
+               "legacy_snapshot_peak_MiB"]
     for idx, row in enumerate(summary_rows):
         row_no = 5 + idx
         compromise_marker = row.pop(13)
@@ -282,13 +321,15 @@ def main() -> int:
         solve_per_source = row.pop(13)
         memory_config = row.pop(13)
         quda_device_used = row.pop(13)
+        peak_extra = [row.pop(13) for _ in range(9)]
         if row[8] is None:
             row.extend([None, None])
         else:
             row.extend([f"=G{row_no}+H{row_no}",
                         f'=IF(K{row_no}<=1E-8,"PASS","FAIL")'])
         row.extend([compromise_marker, source_count, alignment_note,
-                    solve_per_source, memory_config, quda_device_used])
+                    solve_per_source, memory_config, quda_device_used] +
+                   peak_extra)
     end_row = _table(ws, headers, summary_rows)
 
     # Details all runs with stage breakdown columns.
@@ -328,6 +369,15 @@ def main() -> int:
             (st["solve"] / _source_count(run)
              if _source_count(run) else None),
             _memory_config(run),
+            _peak_fields(run)["peak_method"],
+            _peak_fields(run)["solve_peak_MiB"],
+            _peak_fields(run)["postprocess_peak_MiB"],
+            _peak_fields(run)["whole_peak_MiB"],
+            _peak_fields(run)["torch_max_allocated_MiB"],
+            _peak_fields(run)["torch_max_reserved_MiB"],
+            _peak_fields(run)["peak_phase"],
+            _peak_fields(run)["peak_samples"],
+            _peak_fields(run)["legacy_snapshot_peak_MiB"],
         ])
         for name, seconds in sorted(st["stages"].items()):
             stage_rows.append([run.get("lattice"), run.get("backend"),
@@ -336,13 +386,16 @@ def main() -> int:
     ws = wb.create_sheet("03_Details")
     _sheet_style(ws, "Per-run details", "All raw runs found in logs "
                  "(including QCU batches; L48 temporary-compromise rows marked).",
-                 ncols=25)
+                 ncols=34)
     _table(ws, ["lattice", "backend", "source", "solver", "batch", "kind",
                 "log", "job_id", "host", "lib_cuda", "setup_s", "solve_s",
                 "tune_s", "total_s", "iter_min", "iter_max", "max_true_residual",
                 "peak_used_MiB", "quda_device_MiB", "tune_winner", "gate_events",
                 "compromise_marker", "source_count", "solve_s_per_source",
-                "memory_config"],
+                "memory_config", "peak_method", "solve_peak_used_MiB",
+                "postprocess_peak_used_MiB", "whole_peak_used_MiB",
+                "torch_max_allocated_MiB", "torch_max_reserved_MiB",
+                "peak_phase", "peak_samples", "legacy_snapshot_peak_MiB"],
            detail_rows)
     ws = wb.create_sheet("04_Stage_Breakdown")
     _sheet_style(ws, "Stage breakdown", "Per-run stage timings parsed from logs.")
@@ -388,11 +441,24 @@ def main() -> int:
                          run.get("device_memory_used_mib"),
                          _source_count(run),
                          _comparison_group(run),
-                         _memory_config(run)])
+                         _memory_config(run),
+                         _peak_fields(run)["peak_method"],
+                         _peak_fields(run)["solve_peak_MiB"],
+                         _peak_fields(run)["postprocess_peak_MiB"],
+                         _peak_fields(run)["whole_peak_MiB"],
+                         _peak_fields(run)["torch_max_allocated_MiB"],
+                         _peak_fields(run)["torch_max_reserved_MiB"],
+                         _peak_fields(run)["peak_phase"],
+                         _peak_fields(run)["peak_samples"],
+                         _peak_fields(run)["legacy_snapshot_peak_MiB"]])
     _table(ws, ["lattice", "backend", "source", "solver", "batch", "job_id",
                 "host", "peak_used_MiB", "min_free_bytes", "min_free_stage",
                 "quda_device_MiB", "source_count", "comparison_group",
-                "memory_config"], mem_rows)
+                "memory_config", "peak_method", "solve_peak_used_MiB",
+                "postprocess_peak_used_MiB", "whole_peak_used_MiB",
+                "torch_max_allocated_MiB", "torch_max_reserved_MiB",
+                "peak_phase", "peak_samples", "legacy_snapshot_peak_MiB"],
+           mem_rows)
     # Config identity sheet
     ws = wb.create_sheet("08_Config_Identity")
     _sheet_style(ws, "Configuration identity", "Parsed driver summary fields.")
@@ -587,6 +653,53 @@ def main() -> int:
         "run_lattice", "run_source", "run_solver", "run_batch", "run_log"] +
         [name for name, _ in qcu_cfg_cols] + qcu_log_fields +
         ["timing_summary_json"], qcu_cfg_rows)
+    # Peak-memory methodology and accuracy disclosure.
+    ws_pm = wb.create_sheet("16_Peak_Memory_Method")
+    _sheet_style(ws_pm, "Peak-memory measurement method and accuracy",
+                 "Explains why legacy stage snapshots are not continuous peaks "
+                 "and how the new continuous sampler fields are recorded.",
+                 ncols=4)
+    n_cont = sum(1 for r in runs
+                 if r.get("peak_method") == "continuous_sampler_10ms")
+    n_legacy = sum(1 for r in runs
+                   if r.get("peak_method") != "continuous_sampler_10ms")
+    pm_rows = [
+        ["Legacy snapshot method", "PYQCU_REF_MEM / QUDA_REF_MEM lines are "
+         "stage-boundary torch.cuda.mem_get_info snapshots (after_gauge, "
+         "after_mrhs_init, before/after_solve, after_tsrc, etc.). They are NOT "
+         "continuous peaks: transient solve workspace can be allocated and "
+         "freed between snapshots, and for L24/L32 QUDA the minimum free can "
+         "occur during postprocessing contraction rather than solve. "
+         "legacy_snapshot_peak_MiB = total - min_free from these snapshots; "
+         "peak_method=legacy_stage_snapshot marks these runs."],
+        ["Continuous sampler method", "New driver runs emit PYQCU_REF_PEAK / "
+         "QUDA_REF_PEAK from a 10 ms background thread sampling "
+         "torch.cuda.mem_get_info around init/tune/solve/postprocess, plus "
+         "torch.cuda.max_memory_allocated/reserved. Fields: solve_peak_used_MiB "
+         "(max over solve/quda_invert phases), postprocess_peak_used_MiB "
+         "(max over postprocess/contraction), whole_peak_used_MiB (max over all "
+         "phases), peak_phase, peak_samples, torch_max_allocated_MiB, "
+         "torch_max_reserved_MiB. peak_method=continuous_sampler_10ms marks "
+         "these runs; peak_used_MiB uses solve_peak when available."],
+        ["QUDA device memory used", "QUDA 'Device memory used' is QUDA's own "
+         "allocator peak (max_total_bytes[DEVICE]); it excludes PyTorch/gauge/"
+         "field allocations and is listed separately as quda_device_used_MiB, "
+         "not mixed with process peak."],
+        ["Alignment rule", "Peak memory is compared only for same source_count, "
+         "same protocol group and same config class; 13_QUDA_QCU_Ratio leaves "
+         "peak_ratio blank for UNALIGNED pairs; charts split full-protocol "
+         "12-source and L48 4-source compromise; L48 2/1-source rows are listed "
+         "only."],
+        ["Run counts", f"continuous_sampler_10ms={n_cont}; "
+         f"legacy_stage_snapshot={n_legacy}"],
+        ["Validation note", "L48 point mixed_bicgstab peak-sampler validation: "
+         "QCU continuous solve peak 16,438,181,888 B (15,676.7 MiB, 9149 "
+         "samples) vs legacy snapshot 15,271.3 MiB; QUDA validation log "
+         "L48_quda_point_mixed_peaktest.log (see 11_Evidence_Notes)."],
+    ]
+    _table(ws_pm, ["Item", "Value"], pm_rows)
+    ws_pm.column_dimensions["A"].width = 28
+    ws_pm.column_dimensions["B"].width = 120
     # Tune evidence
     ws = wb.create_sheet("09_Tune_Evidence")
     _sheet_style(ws, "Tune evidence", "QCU tune winner/config and QUDA tuning "
@@ -681,7 +794,8 @@ def main() -> int:
         "default/best) are marked UNALIGNED with blank solve/total/peak "
         "ratios. Tables also list average solve seconds per source and "
         "config-aligned peak memory (process peak = total - min_free; QUDA "
-        "device_memory_used_MiB separate).", ncols=26)
+        "device_memory_used_MiB separate); peak_method marks continuous "
+        "sampler vs legacy stage snapshot.", ncols=30)
     ratio_full, ratio_comp, ratio_unaligned = [], [], []
     ratio_summary = {"full": 0, "compromise": 0, "unaligned": 0}
     for lattice in LATTICES:
@@ -704,6 +818,8 @@ def main() -> int:
                 d_per = (dst["solve"] / ds) if ds else None
                 q_peak = _peak_mib(qc)
                 d_peak = _peak_mib(qd)
+                q_pf = _peak_fields(qc)
+                d_pf = _peak_fields(qd)
                 if aligned:
                     solve_ratio = (qst["solve"] / dst["solve"]
                                    if dst["solve"] else None)
@@ -744,7 +860,9 @@ def main() -> int:
                     qst["setup"], dst["setup"], group, note,
                     q_peak, d_peak, qd.get("device_memory_used_mib"),
                     peak_ratio, _memory_config(qc), _memory_config(qd),
-                    memory_note,
+                    memory_note, q_pf["peak_method"], d_pf["peak_method"],
+                    q_pf["legacy_snapshot_peak_MiB"],
+                    d_pf["legacy_snapshot_peak_MiB"],
                 ]
                 if aligned and qcomp:
                     ratio_comp[-1] = row
@@ -764,7 +882,9 @@ def main() -> int:
         "comparison_group", "comparability_note",
         "qcu_peak_used_MiB", "quda_peak_used_MiB", "quda_device_used_MiB",
         "peak_ratio_qcu_over_quda", "qcu_memory_config", "quda_memory_config",
-        "memory_alignment_note"], ratio_rows)
+        "memory_alignment_note", "qcu_peak_method", "quda_peak_method",
+        "qcu_legacy_snapshot_peak_MiB", "quda_legacy_snapshot_peak_MiB"],
+        ratio_rows)
     full_n = len(ratio_full)
     comp_n = len(ratio_comp)
     if full_n:
@@ -879,9 +999,10 @@ def main() -> int:
                           if v is not None)
         except Exception:
             max_res = chosen.get("max_true_residual")
-        peak = chosen.get("peak_used_bytes")
+        pf = _peak_fields(chosen)
+        peak = pf["effective_peak_MiB"]
         sc = _source_count(chosen)
-        return st, its, max_res, peak, sc, (st["solve"] / sc if sc else None)
+        return st, its, max_res, peak, sc, (st["solve"] / sc if sc else None), pf["peak_method"]
 
     def _write_block(sheet, headers, rows, header_row):
         for col, name in enumerate(headers, 1):
@@ -898,12 +1019,12 @@ def main() -> int:
     full_chart_headers = [
         "cell", "lattice", "backend", "source", "solver", "setup_s",
         "solve_s", "total_s", "solve_s_per_source", "iter_min", "iter_max",
-        "max_true_residual", "peak_MiB", "memory_config"]
+        "max_true_residual", "peak_MiB", "memory_config", "peak_method"]
     full_chart_rows = []
     l48_headers = [
         "cell", "lattice", "backend", "source", "solver", "source_count",
         "setup_s", "solve_s", "solve_s_per_source", "total_s",
-        "max_true_residual", "peak_MiB", "memory_config"]
+        "max_true_residual", "peak_MiB", "memory_config", "peak_method"]
     l48_aligned_rows = []
     l48_other_rows = []
     for lattice in LATTICES:
@@ -914,14 +1035,13 @@ def main() -> int:
                     if not cell_runs:
                         continue
                     chosen = _cell_choice(cell_runs, backend)
-                    st, its, max_res, peak, sc, per_src = _cell_metrics(chosen)
+                    st, its, max_res, peak, sc, per_src, peak_method = _cell_metrics(chosen)
                     label = f"{lattice}_{backend}_{source}_{solver}"
                     if lattice == "L48":
                         row = [
                             label, lattice, backend, source, solver, sc,
                             st["setup"], st["solve"], per_src, st["total"],
-                            max_res, (peak / 2 ** 20) if peak else None,
-                            _memory_config(chosen)]
+                            max_res, peak, _memory_config(chosen), peak_method]
                         if sc == 4:
                             l48_aligned_rows.append(row)
                         else:
@@ -932,8 +1052,7 @@ def main() -> int:
                             st["setup"], st["solve"], st["total"], per_src,
                             min(its) if its else None,
                             max(its) if its else None, max_res,
-                            (peak / 2 ** 20) if peak else None,
-                            _memory_config(chosen)])
+                            peak, _memory_config(chosen), peak_method])
     end_a = _write_block(ws_chart, full_chart_headers, full_chart_rows, 4)
     l48_header_row = end_a + 2
     end_b = _write_block(ws_chart, l48_headers, l48_aligned_rows,
@@ -944,7 +1063,8 @@ def main() -> int:
     batch_header_row = end_c + 2
     batch_headers = [
         "cell_batch", "cell", "batch", "source_count", "solve_s",
-        "solve_s_per_source", "total_s", "peak_MiB", "memory_config"]
+        "solve_s_per_source", "total_s", "peak_MiB", "memory_config",
+        "peak_method"]
     batch_rows = []
     for run in sorted(runs, key=lambda r: (str(r.get("lattice")),
                                            str(r.get("source")),
@@ -956,11 +1076,11 @@ def main() -> int:
         sc = _source_count(run)
         label = (f"{run.get('lattice')}_{run.get('source')}_"
                  f"{run.get('solver')}")
-        peak = run.get("peak_used_bytes")
+        pf = _peak_fields(run)
         batch_rows.append([
             f"{label}_b{run.get('batch')}", label, run.get("batch"), sc,
             st["solve"], (st["solve"] / sc if sc else None), st["total"],
-            (peak / 2 ** 20) if peak else None, _memory_config(run),
+            pf["effective_peak_MiB"], _memory_config(run), pf["peak_method"],
         ])
     _write_block(ws_chart, batch_headers, batch_rows, batch_header_row)
     # Charts on Dashboard: full-protocol and L48 4-source are separate; L48

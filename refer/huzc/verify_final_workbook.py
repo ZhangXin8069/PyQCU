@@ -17,6 +17,7 @@ REQUIRED = [
     "07_CPU_Comparison", "08_Config_Identity", "09_Tune_Evidence",
     "10_Job_Ledger", "11_Evidence_Notes", "12_Chart_Data",
     "13_QUDA_QCU_Ratio", "14_QUDA_Config", "15_QCU_Config",
+    "16_Peak_Memory_Method",
 ]
 
 
@@ -47,7 +48,11 @@ def main() -> int:
         "max_true_residual", "peak_used_MiB", "gate_events",
         "setup_plus_solve_s", "residual_gate_formula", "compromise_marker",
         "source_count", "alignment_note", "solve_s_per_source",
-        "memory_config", "quda_device_used_MiB"]
+        "memory_config", "quda_device_used_MiB", "peak_method",
+        "solve_peak_used_MiB", "postprocess_peak_used_MiB",
+        "whole_peak_used_MiB", "torch_max_allocated_MiB",
+        "torch_max_reserved_MiB", "peak_phase", "peak_samples",
+        "legacy_snapshot_peak_MiB"]
     if headers[:len(expected_headers)] != expected_headers:
         failures.append(f"summary headers mismatch: {headers}")
     summary_rows = ws_sum.max_row - 4
@@ -64,6 +69,8 @@ def main() -> int:
         per_src = ws_sum.cell(row=r, column=19).value
         mem_cfg = ws_sum.cell(row=r, column=20).value
         peak = ws_sum.cell(row=r, column=12).value
+        peak_method = ws_sum.cell(row=r, column=22).value
+        solve_peak = ws_sum.cell(row=r, column=23).value
         if isinstance(n, str) and n.startswith("="):
             formula_count += 1
         if isinstance(o, str) and o.startswith("=IF("):
@@ -82,6 +89,10 @@ def main() -> int:
                 failures.append(f"missing peak_used_MiB at row {r}")
             if not mem_cfg:
                 failures.append(f"missing memory_config at row {r}")
+            if not peak_method:
+                failures.append(f"missing peak_method at row {r}")
+            if peak_method == "continuous_sampler_10ms" and solve_peak is None:
+                failures.append(f"continuous peak missing solve_peak at row {r}")
     # Verify source-count alignment on the ratio sheet.
     ws_ratio = wb["13_QUDA_QCU_Ratio"]
     ratio_headers = [ws_ratio.cell(row=4, column=c).value
@@ -95,7 +106,8 @@ def main() -> int:
         "comparison_group", "comparability_note",
         "qcu_peak_used_MiB", "quda_peak_used_MiB", "quda_device_used_MiB",
         "peak_ratio_qcu_over_quda", "qcu_memory_config", "quda_memory_config",
-        "memory_alignment_note"]
+        "memory_alignment_note", "qcu_peak_method", "quda_peak_method",
+        "qcu_legacy_snapshot_peak_MiB", "quda_legacy_snapshot_peak_MiB"]
     if ratio_headers[:len(expected_ratio_headers)] != expected_ratio_headers:
         failures.append(f"ratio headers mismatch: {ratio_headers}")
     aligned_full = aligned_comp = unaligned = 0

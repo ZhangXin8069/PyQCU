@@ -44,10 +44,69 @@ import json
 import math
 import os
 import pickle
+import threading
 from time import perf_counter
 from pathlib import Path
 
 import numpy as np
+
+
+class _PeakMemSampler:
+    """Sample torch.cuda.mem_get_info continuously to capture transient peaks."""
+
+    def __init__(self, torch_module, device, interval: float = 0.01):
+        self.torch = torch_module
+        self.device = device
+        self.interval = float(interval)
+        self._stop = threading.Event()
+        self._thread = None
+        self.min_free = None
+        self.total = None
+        self.samples = 0
+
+    def start(self):
+        try:
+            self.torch.cuda.reset_peak_memory_stats(self.device)
+        except Exception:
+            pass
+        self._stop.clear()
+        self.min_free = None
+        self.total = None
+        self.samples = 0
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                free, total = self.torch.cuda.mem_get_info(self.device)
+                free = int(free)
+                total = int(total)
+                if self.min_free is None or free < self.min_free:
+                    self.min_free = free
+                    self.total = total
+                self.samples += 1
+            except Exception:
+                pass
+            self._stop.wait(self.interval)
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        max_alloc = max_res = None
+        try:
+            max_alloc = int(self.torch.cuda.max_memory_allocated(self.device))
+            max_res = int(self.torch.cuda.max_memory_reserved(self.device))
+        except Exception:
+            pass
+        peak_used = (self.total - self.min_free
+                     if self.min_free is not None and self.total is not None
+                     else None)
+        return {"min_free": self.min_free, "total": self.total,
+                "peak_used": peak_used, "samples": self.samples,
+                "torch_max_allocated": max_alloc,
+                "torch_max_reserved": max_res}
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -466,6 +525,18 @@ def main(argv=None) -> int:
             f"PYQCU_REF_MEM stage={tag} free={int(free)} total={int(total)}",
             flush=True)
 
+    def _peak_report(phase, peak):
+        if rank != 0:
+            return
+        print(
+            f"PYQCU_REF_PEAK phase={phase} min_free={peak['min_free']} "
+            f"total={peak['total']} peak_used={peak['peak_used']} "
+            f"samples={peak['samples']} "
+            f"torch_max_allocated={peak['torch_max_allocated']} "
+            f"torch_max_reserved={peak['torch_max_reserved']}",
+            flush=True)
+
+    peak_sampler = _PeakMemSampler(torch, device)
     _mem_report("after_gauge")
     # Reuse one rank-local source/output list for all time slices.  Creating
     # fresh 12-source lists while the previous list, tuning tensors or
@@ -499,7 +570,9 @@ def main(argv=None) -> int:
         outer=str(args.outer), smoother=str(args.smoother),
         mu_pre=int(args.mu_pre), mu_post=int(args.mu_post),
         min_size=int(args.min_size), t_boundary=-1, seed=int(args.seed))
+    peak_sampler.start()
     timer.measure("mrhs_init", m.init)
+    _peak_report("mrhs_init", peak_sampler.stop())
     if fields_in and fields_in[0].device != device:
         for index in range(len(fields_in)):
             fields_in[index] = fields_in[index].to(device)
@@ -566,10 +639,12 @@ def main(argv=None) -> int:
             if rank == 0:
                 print(message, flush=True)
 
+        peak_sampler.start()
         tune_payload = m.tune_solver(
             fields_in[0], repeat=int(args.tune_repeat),
             budget=float(args.tune_budget), cache=args.tune_cache,
             use_cache=not bool(args.tune_force), log=_tune_log)
+        _peak_report("qcu_tune", peak_sampler.stop())
         sync_now()
         comm.Barrier()
         tune_seconds = perf_counter() - tune_started
@@ -600,12 +675,14 @@ def main(argv=None) -> int:
             comm.Barrier()
             sync_now()
             _mem_report(f"before_solve[tsrc={tsrc}]")
+            peak_sampler.start()
             solve_started = perf_counter()
             m.run()
             sync_now()
             comm.Barrier()
             solve_seconds = perf_counter() - solve_started
             timer.add(f"mrhs_solve[tsrc={tsrc}]", solve_seconds)
+            _peak_report(f"solve[tsrc={tsrc}]", peak_sampler.stop())
             _mem_report(f"after_solve[tsrc={tsrc}]")
             report = getattr(m, "last_report", None) or {}
             rows = report.get("sources", [])
@@ -646,6 +723,7 @@ def main(argv=None) -> int:
                 _mem_report(f"after_tsrc[tsrc={tsrc}]")
                 comm.Barrier()
                 continue
+            peak_sampler.start()
             local_prop = timer.measure(
                 f"propagator_assemble[tsrc={tsrc}]",
                 pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt,
@@ -685,6 +763,7 @@ def main(argv=None) -> int:
             del local_prop
             if device.type == "cuda":
                 torch.cuda.empty_cache()
+            _peak_report(f"postprocess[tsrc={tsrc}]", peak_sampler.stop())
             _mem_report(f"after_tsrc[tsrc={tsrc}]")
             comm.Barrier()
     finally:

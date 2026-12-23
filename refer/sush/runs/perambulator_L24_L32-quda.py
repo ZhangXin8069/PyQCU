@@ -21,16 +21,101 @@ accepted; local L24/L32 reference runs pass ``--lat``, ``--grid``, ``--lime``,
 from __future__ import annotations
 
 import argparse
+import ctypes
 import importlib.util
 import json
 import math
 import os
 import socket
 import sys
+import threading
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
+
+class _PeakMemSampler:
+    """Sample torch.cuda.mem_get_info continuously to capture transient peaks."""
+
+    def __init__(self, torch_module, device, interval: float = 0.01):
+        self.torch = torch_module
+        self.device = device
+        self.interval = float(interval)
+        self._stop = threading.Event()
+        self._thread = None
+        self.min_free = None
+        self.total = None
+        self.samples = 0
+        self._hip = None
+        try:
+            self._hip = ctypes.CDLL("libamdhip64.so")
+        except Exception:
+            try:
+                self._hip = ctypes.CDLL(
+                    "/public/software/compiler/dtk-25.04.2/lib/libamdhip64.so")
+            except Exception:
+                self._hip = None
+
+    def start(self):
+        try:
+            self.torch.cuda.reset_peak_memory_stats(self.device)
+        except Exception:
+            pass
+        self._stop.clear()
+        self.min_free = None
+        self.total = None
+        self.samples = 0
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        hip_ready = False
+        dev_index = getattr(self.device, "index", None)
+        dev_index = int(dev_index) if dev_index is not None else 0
+        while not self._stop.is_set():
+            try:
+                if self._hip is not None:
+                    if not hip_ready:
+                        self._hip.hipSetDevice(dev_index)
+                        hip_ready = True
+                    free = ctypes.c_size_t()
+                    total = ctypes.c_size_t()
+                    rc = self._hip.hipMemGetInfo(ctypes.byref(free),
+                                                 ctypes.byref(total))
+                    if int(rc) != 0:
+                        raise RuntimeError(f"hipMemGetInfo rc={rc}")
+                    free = int(free.value)
+                    total = int(total.value)
+                else:
+                    free, total = self.torch.cuda.mem_get_info(self.device)
+                    free = int(free)
+                    total = int(total)
+                if self.min_free is None or free < self.min_free:
+                    self.min_free = free
+                    self.total = total
+                self.samples += 1
+            except Exception:
+                pass
+            self._stop.wait(self.interval)
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        max_alloc = max_res = None
+        try:
+            max_alloc = int(self.torch.cuda.max_memory_allocated(self.device))
+            max_res = int(self.torch.cuda.max_memory_reserved(self.device))
+        except Exception:
+            pass
+        peak_used = (self.total - self.min_free
+                     if self.min_free is not None and self.total is not None
+                     else None)
+        return {"min_free": self.min_free, "total": self.total,
+                "peak_used": peak_used, "samples": self.samples,
+                "torch_max_allocated": max_alloc,
+                "torch_max_reserved": max_res}
+
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 FILE_PATH = (
@@ -339,6 +424,18 @@ def main(argv=None) -> int:
         print(f"QUDA_REF_MEM stage={tag} free={int(free)} total={int(total)}",
               flush=True)
 
+    def _peak_report(phase, peak):
+        if rank != 0:
+            return
+        print(
+            f"QUDA_REF_PEAK phase={phase} min_free={peak['min_free']} "
+            f"total={peak['total']} peak_used={peak['peak_used']} "
+            f"samples={peak['samples']} "
+            f"torch_max_allocated={peak['torch_max_allocated']} "
+            f"torch_max_reserved={peak['torch_max_reserved']}",
+            flush=True)
+
+    peak_sampler = _PeakMemSampler(torch, device)
     timer.mem_report = _quda_mem_report
     timer.add("pyquda_init", perf_counter() - t_init)
 
@@ -468,7 +565,9 @@ def main(argv=None) -> int:
     dirac.invert_param.solve_type = QudaSolveType.QUDA_DIRECT_PC_SOLVE
     dirac.invert_param.use_init_guess = QudaUseInitGuess.QUDA_USE_INIT_GUESS_NO
     dirac.invert_param.compute_true_res = 1
+    peak_sampler.start()
     timer.measure("load_gauge", dirac.loadGauge, gauge)
+    _peak_report("load_gauge", peak_sampler.stop())
 
     sink_eigs = timer.measure(
         "eigen_load", _load_local_eigens, args, coord, local_shape[:3], lt,
@@ -537,12 +636,19 @@ def main(argv=None) -> int:
                     v = _make_source()
                     dirac.invertMultiSrc(v)
                     sync()
+                peak_sampler.start()
                 timer.measure(
                     f"quda_tuning_warmup[t={t_source},eigen={eigen_index}]",
                     _tuning_warmup)
+                _peak_report(
+                    f"quda_tuning_warmup[t={t_source},eigen={eigen_index}]",
+                    peak_sampler.stop())
                 warmed = True
+            peak_sampler.start()
             solution = timer.measure(
                 f"quda_invert[t={t_source},eigen={eigen_index}]", _solve)
+            _peak_report(f"quda_invert[t={t_source},eigen={eigen_index}]",
+                         peak_sampler.stop())
             if args.skip_postprocess:
                 del solution
                 torch.cuda.empty_cache()
@@ -565,8 +671,11 @@ def main(argv=None) -> int:
                         local_out[sink_t, :, slot, :, column] = contrib
                 return None
 
+            peak_sampler.start()
             timer.measure(
                 f"contraction[t={t_source},eigen={eigen_index}]", _contract)
+            _peak_report(f"postprocess[t={t_source},eigen={eigen_index}]",
+                         peak_sampler.stop())
             # Free the multi-source QUDA solution before solving the next
             # eigenvector, otherwise old and new solution sets coexist on GPU.
             del solution

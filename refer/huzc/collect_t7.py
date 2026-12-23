@@ -25,6 +25,78 @@ def _literal_list(text: str | None):
         return None
 
 
+def _parse_peak_rows(text: str, prefix: str) -> list[dict]:
+    rows = []
+    for line in text.splitlines():
+        if not line.startswith(prefix):
+            continue
+        m = re.search(
+            r"phase=(\S+) min_free=(\S+) total=(\S+) peak_used=(\S+) "
+            r"samples=(\d+) torch_max_allocated=(\S+) "
+            r"torch_max_reserved=(\S+)", line)
+        if not m:
+            continue
+        def _int_or_none(v):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return None
+        rows.append({
+            "phase": m.group(1),
+            "min_free": _int_or_none(m.group(2)),
+            "total": _int_or_none(m.group(3)),
+            "peak_used": _int_or_none(m.group(4)),
+            "samples": int(m.group(5)),
+            "torch_max_allocated": _int_or_none(m.group(6)),
+            "torch_max_reserved": _int_or_none(m.group(7)),
+        })
+    return rows
+
+
+def _peak_summary(rows: list[dict]) -> dict:
+    if not rows:
+        return {
+            "peak_method": "legacy_stage_snapshot",
+            "peak_rows": [],
+            "solve_peak_used_bytes": None,
+            "warmup_peak_used_bytes": None,
+            "postprocess_peak_used_bytes": None,
+            "whole_peak_used_bytes": None,
+            "peak_phase": None,
+            "peak_samples": None,
+            "torch_max_allocated_bytes": None,
+            "torch_max_reserved_bytes": None,
+        }
+
+    def _max_phase(prefixes):
+        sel = [r for r in rows if r["phase"].startswith(prefixes)
+               and r.get("peak_used") is not None]
+        if not sel:
+            return None
+        return max(sel, key=lambda r: r["peak_used"])
+
+    solve = _max_phase(("solve", "quda_invert"))
+    warm = _max_phase(("quda_tuning_warmup", "qcu_tune"))
+    post = _max_phase(("postprocess", "contraction"))
+    whole = _max_phase(("",))
+    alloc = [r["torch_max_allocated"] for r in rows
+             if r.get("torch_max_allocated") is not None]
+    reserved = [r["torch_max_reserved"] for r in rows
+                if r.get("torch_max_reserved") is not None]
+    return {
+        "peak_method": "continuous_sampler_10ms",
+        "peak_rows": rows,
+        "solve_peak_used_bytes": solve["peak_used"] if solve else None,
+        "warmup_peak_used_bytes": warm["peak_used"] if warm else None,
+        "postprocess_peak_used_bytes": post["peak_used"] if post else None,
+        "whole_peak_used_bytes": whole["peak_used"] if whole else None,
+        "peak_phase": whole["phase"] if whole else None,
+        "peak_samples": whole["samples"] if whole else None,
+        "torch_max_allocated_bytes": max(alloc) if alloc else None,
+        "torch_max_reserved_bytes": max(reserved) if reserved else None,
+    }
+
+
 def _parse_qcu(path: Path) -> dict:
     text = path.read_text(errors="ignore")
     summaries = re.findall(r"PYQCU_REF_TIMING_SUMMARY (\{.*\})", text)
@@ -156,9 +228,11 @@ def _parse_qcu(path: Path) -> dict:
         mm = re.search(pat, solve_first)
         if mm:
             qcfg[key] = mm.group(1)
+    peak_info = _peak_summary(_parse_peak_rows(text, "PYQCU_REF_PEAK "))
     return {
         "kind": "qcu",
         "qcu_log_config": qcfg,
+        **peak_info,
         "log": str(path.relative_to(REPO)),
         "lib_cuda": lib_match.group(1) if lib_match else None,
         "host": host_match.group(1) if host_match else None,
@@ -273,9 +347,11 @@ def _parse_quda(path: Path) -> dict:
             qcfg["log_requested_tol"] = float(req[-1])
         except ValueError:
             pass
+    peak_info = _peak_summary(_parse_peak_rows(text, "QUDA_REF_PEAK "))
     return {
         "kind": "quda",
         "quda_log_config": qcfg,
+        **peak_info,
         "log": str(path.relative_to(REPO)),
         "lib_cuda": lib_match.group(1) if lib_match else None,
         "host": host_match.group(1) if host_match else None,
