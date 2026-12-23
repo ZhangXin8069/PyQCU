@@ -123,6 +123,35 @@ def _qcu_choice(runs: list[dict]) -> dict:
         1 if r.get("skip_postprocess") else 0))
 
 
+def _skip_flag(run: dict) -> bool:
+    value = run.get("skip_postprocess")
+    if value is None:
+        value = (run.get("summary", {}) or {}).get("skip_postprocess")
+    return bool(value) if value is not None else False
+
+
+def _memory_config(run: dict) -> str:
+    sc = _source_count(run)
+    if str(run.get("backend")) == "quda":
+        summary = run.get("summary", {}) or {}
+        return (f"QUDA solver={summary.get('solver')} mrhs={summary.get('mrhs')} "
+                f"source_count={sc} skip_postprocess={_skip_flag(run)}")
+    return (f"QCU batch={run.get('batch')} source_count={sc} "
+            f"skip_postprocess={_skip_flag(run)}")
+
+
+def _peak_mib(run: dict):
+    peak = run.get("peak_used_bytes")
+    return (peak / 2 ** 20) if peak else None
+
+
+def _comparison_group(run: dict) -> str:
+    if str(run.get("lattice")) == "L48":
+        return (f"L48 temporary compromise "
+                f"(source_count={_source_count(run)})")
+    return "full protocol (12 sources)"
+
+
 def _alignment_note(run: dict) -> str:
     if str(run.get("lattice")) == "L48":
         return (f"L48 temporary compromise: {_source_count(run)} sources, "
@@ -161,8 +190,11 @@ def main() -> int:
         ["QUDA MG vs mixed caveat", "QUDA huzc MG rows use --mrhs 1 (sequential RHS) while mixed_bicgstab rows use --mrhs 6 (batched; effective min(6,sources)); QUDA sush laplace-eigen MG uses 2-level reference MG (nvec=6, nu_post=8 or 16) and mixed_bicgstab has no MG preconditioner. These configurations differ in batching and solver; mixed_bicgstab being faster than MG here is NOT an algorithmic ranking and must not be quoted as QUDA MG best performance"],
         ["QCU vs QUDA mixed_bicgstab", "L24/L32 source_count=12, gauge/LIME+stout, mass/csw, boundary, tolerance and c128 true-residual gate are aligned (CPU solutions PASS); batching/precision implementation are not identical: QCU best batch=4 fused G40 c64-Krylov+c128-reliable-residual, QUDA --mrhs 6 single-precision sloppy matvec. With QCU best batch4 the per-source gap is ~1.2-1.8x (not the ~2.3-3.8x produced by the earlier max-batch=12 selection; L32 mixed batch12=162.26s vs batch4=77.50s). L48 huzc mixed QCU batch1 is sequential single_source_fallback (source_count=4) while QUDA solves 4 RHS in one --mrhs 6 call; L48 mixed timings are therefore not batch-aligned either."],
         ["Per-source average", "solve_s_per_source = solve_s / source_count is listed in 02_Summary_Matrix, 03_Details, 05_Iterations_Residual, 13_QUDA_QCU_Ratio and 12_Chart_Data. setup_s and total_s are process-level and are NOT divided by source_count (MG setup is not proportional to sources)"],
+        ["Peak-memory alignment", "peak_used_MiB = device_total - min_free from the same torch.cuda.mem_get_info snapshots for QCU and QUDA (QUDA device_memory_used_MiB listed separately). Peak memory depends on source_count, batch/mrhs and solver setup: 02/03/06/12/14 record source_count and memory_config; representative rows use the same selected run as solve_s_per_source. Charts split full-protocol 12-source vs L48 4-source compromise; L48 2/1-source QUDA laplace rows are listed separately and excluded from L48 charts; 13_QUDA_QCU_Ratio computes peak_ratio ONLY for same-source-count same-protocol pairs (UNALIGNED rows blank). Do NOT compare peak memory across different source_count/config classes."],
         ["Fixed solver conditions", "c128, stout 1x0.125 dir_ignore=4, mass=-0.277, "
-         "csw=1.160920226, tol=5e-9, acceptance=1e-8"],
+         "csw=1.160920226, tol=5e-9, acceptance=1e-8, t_boundary=-1 (shared "
+         "T7 protocol constants; not repeated in per-run timing summaries)"],
+        ["Configuration sheets", "14_QUDA_Config records every QUDA run's driver-recorded and log-parsed configuration parameters (lattice/grid/local_shape/dtype/mass/csw/tol/solve_tol/log_requested_tol/max_iter/solver/multigrid/levels/mg_block/nvec/nu_pre/nu_post/smoother/sloppy_precision/mrhs/source_type/source_count/source_range/t_list/mom/ens/cfg_id/spin_basis/enable_tuning/resource_path/gauge/skip_postprocess/script/log identity + log_solver/log_multigrid/log_n_level/log_geo_block_size/log_n_vec/log_nu_pre/log_nu_post/log_smoother/log_enable_tuning/log_resource_path/log_* + complete timing_summary_json); 15_QCU_Config records every QCU run's driver-recorded and log-parsed configuration parameters (backend/dtype/mass/csw/tol/max_iter/solver/levels/outer/smoother/mu_pre/mu_post/dof/mg_grid/mixed_precision/fine64/coarse_c64/mrhs_batch/mrhs_task_count/mrhs_task_grouped/source_type/source_count/source_range/t_list/mom/skip_postprocess/tune_winner/tune_cached/tune_searched/script/log identity + log_dof_list/log_lat_size_list/log_num_restart/log_tol/log_max_iter/log_Lt_full/log_mg_grid_size/log_smoother/log_cycle/log_mg_levels/log_coarsest/log_next/log_coarse_volume/log_mg_levels_warning/log_solve_mode/log_native_* + complete timing_summary_json); 08_Config_Identity retains raw timing summaries for both backends"],
         ["Library sha256", ", ".join(lib_hashes) if lib_hashes else "none"],
         ["Data root", "data/tmp/t7 (logs, summary.json, compare, tunecache)"],
         ["Generator", "refer/huzc/collect_t7.py + refer/huzc/make_final_workbook.py"],
@@ -194,7 +226,8 @@ def main() -> int:
                         summary_rows.append([lattice, backend, source, solver,
                                              "MISSING", None, None, None, None,
                                              None, None, None, None,
-                                             "MISSING", None, "MISSING", None])
+                                             "MISSING", None, "MISSING", None,
+                                             None, None])
                         continue
                     st = _stage_summary(chosen)
                     its = _num_list(chosen.get("iterations"))
@@ -223,6 +256,8 @@ def main() -> int:
                         _alignment_note(chosen),
                         (st["solve"] / _source_count(chosen)
                          if _source_count(chosen) else None),
+                        _memory_config(chosen),
+                        chosen.get("device_memory_used_mib"),
                     ])
     ws = wb.create_sheet("02_Summary_Matrix")
     _sheet_style(ws, "54-cell summary matrix (raw inventory; alignment in columns)",
@@ -230,27 +265,30 @@ def main() -> int:
                  "representative QCU batch is the best measured batch (highest source_count then minimum solve_s); "
                  "source_count and alignment_note state whether the row belongs to "
                  "the full 12-source protocol or L48 temporary compromise; do not "
-                 "compare solve/total across different source_count values.",
-                 ncols=18)
+                 "compare solve/total/peak across different source_count values.",
+                 ncols=21)
     headers = ["lattice", "backend", "source", "solver", "batch_or_mode",
                "log", "setup_s", "solve_s", "total_s", "iterations",
                "max_true_residual", "peak_used_MiB", "gate_events",
                "setup_plus_solve_s", "residual_gate_formula",
                "compromise_marker", "source_count", "alignment_note",
-               "solve_s_per_source"]
+               "solve_s_per_source", "memory_config",
+               "quda_device_used_MiB"]
     for idx, row in enumerate(summary_rows):
         row_no = 5 + idx
         compromise_marker = row.pop(13)
         source_count = row.pop(13)
         alignment_note = row.pop(13)
         solve_per_source = row.pop(13)
+        memory_config = row.pop(13)
+        quda_device_used = row.pop(13)
         if row[8] is None:
             row.extend([None, None])
         else:
             row.extend([f"=G{row_no}+H{row_no}",
                         f'=IF(K{row_no}<=1E-8,"PASS","FAIL")'])
         row.extend([compromise_marker, source_count, alignment_note,
-                    solve_per_source])
+                    solve_per_source, memory_config, quda_device_used])
     end_row = _table(ws, headers, summary_rows)
 
     # Details all runs with stage breakdown columns.
@@ -289,6 +327,7 @@ def main() -> int:
             _source_count(run),
             (st["solve"] / _source_count(run)
              if _source_count(run) else None),
+            _memory_config(run),
         ])
         for name, seconds in sorted(st["stages"].items()):
             stage_rows.append([run.get("lattice"), run.get("backend"),
@@ -297,12 +336,13 @@ def main() -> int:
     ws = wb.create_sheet("03_Details")
     _sheet_style(ws, "Per-run details", "All raw runs found in logs "
                  "(including QCU batches; L48 temporary-compromise rows marked).",
-                 ncols=24)
+                 ncols=25)
     _table(ws, ["lattice", "backend", "source", "solver", "batch", "kind",
                 "log", "job_id", "host", "lib_cuda", "setup_s", "solve_s",
                 "tune_s", "total_s", "iter_min", "iter_max", "max_true_residual",
                 "peak_used_MiB", "quda_device_MiB", "tune_winner", "gate_events",
-                "compromise_marker", "source_count", "solve_s_per_source"],
+                "compromise_marker", "source_count", "solve_s_per_source",
+                "memory_config"],
            detail_rows)
     ws = wb.create_sheet("04_Stage_Breakdown")
     _sheet_style(ws, "Stage breakdown", "Per-run stage timings parsed from logs.")
@@ -331,9 +371,12 @@ def main() -> int:
                 "iter_min", "iter_max", "max_true_residual", "source_count",
                 "solve_s_per_source"], iter_rows)
     ws = wb.create_sheet("06_Clean_Memory")
-    _sheet_style(ws, "Clean peak device memory",
-                 "Per-run clean peak = total - min_free (QCU) / QUDA reported "
-                 "device memory used; each run is an independent process.")
+    _sheet_style(ws, "Clean peak device memory (per-run config aligned)",
+                 "peak_used_MiB = device_total - min_free from the same process-"
+                 "level snapshots for QCU and QUDA; quda_device_MiB is the "
+                 "separate QUDA-reported device memory used metric. Every row "
+                 "shows source_count/comparison_group/memory_config; compare "
+                 "only same source_count/protocol/config classes.")
     mem_rows = []
     for run in runs:
         mem_rows.append([run.get("lattice"), run.get("backend"),
@@ -343,10 +386,13 @@ def main() -> int:
                          if run.get("peak_used_bytes") else None,
                          run.get("min_free"), run.get("min_free_stage"),
                          run.get("device_memory_used_mib"),
-                         _source_count(run)])
+                         _source_count(run),
+                         _comparison_group(run),
+                         _memory_config(run)])
     _table(ws, ["lattice", "backend", "source", "solver", "batch", "job_id",
                 "host", "peak_used_MiB", "min_free_bytes", "min_free_stage",
-                "quda_device_MiB", "source_count"], mem_rows)
+                "quda_device_MiB", "source_count", "comparison_group",
+                "memory_config"], mem_rows)
     # Config identity sheet
     ws = wb.create_sheet("08_Config_Identity")
     _sheet_style(ws, "Configuration identity", "Parsed driver summary fields.")
@@ -360,6 +406,187 @@ def main() -> int:
         ])
     _table(ws, ["lattice", "backend", "source", "solver", "batch", "log",
                 "timing_summary_json"], cfg_rows)
+    # Explicit QUDA configuration parameters (every recorded driver/summary field).
+    ws_qcfg = wb.create_sheet("14_QUDA_Config")
+    _sheet_style(ws_qcfg, "QUDA configuration parameters (per QUDA run)",
+                 "Explicit columns for all QUDA configuration-related fields "
+                 "recorded by the QUDA driver timing summary (plus source_count "
+                 "and log identity); timing_summary_json holds the complete raw "
+                 "summary; log_* columns are parsed from QUDA CONFIG/init/"
+                 "convergence lines in the raw log. Values are parsed from logs "
+                 "only.", ncols=58)
+    quda_cfg_cols = [
+        ("lattice", lambda r, s: json.dumps(s.get("lattice"))),
+        ("grid", lambda r, s: json.dumps(s.get("grid"))),
+        ("local_shape", lambda r, s: json.dumps(s.get("local_shape"))),
+        ("mpi_size", lambda r, s: s.get("mpi_size")),
+        ("rank", lambda r, s: s.get("rank")),
+        ("device", lambda r, s: s.get("device")),
+        ("backend", lambda r, s: s.get("backend")),
+        ("pyquda_backend", lambda r, s: s.get("pyquda_backend")),
+        ("dtype", lambda r, s: s.get("dtype")),
+        ("mass", lambda r, s: s.get("mass")),
+        ("csw", lambda r, s: s.get("csw")),
+        ("tol", lambda r, s: s.get("tol")),
+        ("solve_tol", lambda r, s: s.get("solve_tol")),
+        ("max_iter", lambda r, s: s.get("max_iter")),
+        ("solver", lambda r, s: s.get("solver")),
+        ("multigrid", lambda r, s: s.get("multigrid")),
+        ("levels", lambda r, s: s.get("levels")),
+        ("mg_block", lambda r, s: json.dumps(s.get("mg_block"))),
+        ("nvec", lambda r, s: s.get("nvec")),
+        ("mg_level", lambda r, s: s.get("mg_level")),
+        ("nu_pre", lambda r, s: s.get("nu_pre")),
+        ("nu_post", lambda r, s: s.get("nu_post")),
+        ("smoother", lambda r, s: s.get("smoother")),
+        ("sloppy_precision", lambda r, s: s.get("sloppy_precision")),
+        ("mrhs", lambda r, s: s.get("mrhs")),
+        ("source_type", lambda r, s: s.get("source_type")),
+        ("source_range", lambda r, s: json.dumps(s.get("source_range"))),
+        ("source_count", lambda r, s: _source_count(r)),
+        ("t_list", lambda r, s: json.dumps(s.get("t_list"))),
+        ("mom", lambda r, s: s.get("mom")),
+        ("ens", lambda r, s: s.get("ens")),
+        ("cfg_id", lambda r, s: s.get("cfg_id")),
+        ("spin_basis", lambda r, s: s.get("spin_basis")),
+        ("enable_tuning", lambda r, s: s.get("enable_tuning")),
+        ("resource_path", lambda r, s: s.get("resource_path",
+                                               s.get("Resource_path"))),
+        ("gauge", lambda r, s: s.get("gauge")),
+        ("skip_postprocess", lambda r, s: s.get("skip_postprocess",
+                                                r.get("skip_postprocess"))),
+        ("lib_cuda", lambda r, s: r.get("lib_cuda")),
+        ("job_id", lambda r, s: r.get("job_id")),
+        ("host", lambda r, s: r.get("host")),
+        ("log", lambda r, s: r.get("log")),
+        ("script", lambda r, s: s.get("script")),
+        ("total_seconds", lambda r, s: s.get("total_seconds")),
+        ("summary_source_count", lambda r, s: s.get("source_count")),
+        ("log_solver", lambda r, s: (r.get("quda_log_config") or {}).get("log_solver")),
+        ("log_multigrid", lambda r, s: (r.get("quda_log_config") or {}).get("log_multigrid")),
+        ("log_n_level", lambda r, s: (r.get("quda_log_config") or {}).get("log_n_level")),
+        ("log_geo_block_size", lambda r, s: json.dumps((r.get("quda_log_config") or {}).get("log_geo_block_size"))),
+        ("log_n_vec", lambda r, s: json.dumps((r.get("quda_log_config") or {}).get("log_n_vec"))),
+        ("log_nu_pre", lambda r, s: json.dumps((r.get("quda_log_config") or {}).get("log_nu_pre"))),
+        ("log_nu_post", lambda r, s: json.dumps((r.get("quda_log_config") or {}).get("log_nu_post"))),
+        ("log_smoother", lambda r, s: (r.get("quda_log_config") or {}).get("log_smoother")),
+        ("log_enable_tuning", lambda r, s: (r.get("quda_log_config") or {}).get("log_enable_tuning")),
+        ("log_resource_path", lambda r, s: (r.get("quda_log_config") or {}).get("log_resource_path")),
+        ("log_mass", lambda r, s: (r.get("quda_log_config") or {}).get("log_mass")),
+        ("log_csw", lambda r, s: (r.get("quda_log_config") or {}).get("log_csw")),
+        ("log_tol", lambda r, s: (r.get("quda_log_config") or {}).get("log_tol")),
+        ("log_requested_tol", lambda r, s: (r.get("quda_log_config") or {}).get("log_requested_tol")),
+        ("log_device", lambda r, s: (r.get("quda_log_config") or {}).get("log_device")),
+        ("log_backend", lambda r, s: (r.get("quda_log_config") or {}).get("log_backend")),
+        ("log_torch", lambda r, s: (r.get("quda_log_config") or {}).get("log_torch")),
+        ("log_pyquda", lambda r, s: (r.get("quda_log_config") or {}).get("log_pyquda")),
+        ("log_ens", lambda r, s: (r.get("quda_log_config") or {}).get("log_ens")),
+        ("log_conf_id", lambda r, s: (r.get("quda_log_config") or {}).get("log_conf_id")),
+        ("log_cfg_id", lambda r, s: (r.get("quda_log_config") or {}).get("log_cfg_id")),
+        ("timing_summary_json", lambda r, s: json.dumps(
+            s, sort_keys=True, default=str)[:30000]),
+    ]
+    quda_cfg_rows = []
+    for run in sorted(runs, key=lambda r: (
+            str(r.get("lattice")), str(r.get("source")),
+            str(r.get("solver")), str(r.get("log")))):
+        if str(run.get("backend")) != "quda":
+            continue
+        summary = run.get("summary", {}) or {}
+        quda_cfg_rows.append([
+            run.get("lattice"), run.get("source"), run.get("solver"),
+            run.get("log"),
+        ] + [fn(run, summary) for _, fn in quda_cfg_cols])
+    _table(ws_qcfg, ["run_lattice", "run_source", "run_solver", "run_log"] +
+           [name for name, _ in quda_cfg_cols], quda_cfg_rows)
+    # Explicit QCU configuration parameters (summary + parsed log config lines).
+    ws_ccfg = wb.create_sheet("15_QCU_Config")
+    _sheet_style(ws_ccfg, "QCU configuration parameters (per QCU run)",
+                 "Explicit columns for all QCU configuration-related fields "
+                 "recorded by the QCU driver timing summary and parsed log "
+                 "config lines (self.dof_list/lat_size_list/num_restart/tol/"
+                 "max_iter/Lt_full/mg_grid_size/smoother/cycle, MG_INIT_COMPLETE, "
+                 "Legacy-MultiGrid warning, solve mode/native scope); "
+                 "timing_summary_json holds the complete raw summary. Values are "
+                 "parsed from logs only.", ncols=58)
+    qcu_cfg_cols = [
+        ("lattice", lambda r, s: json.dumps(s.get("lattice"))),
+        ("grid", lambda r, s: json.dumps(s.get("grid"))),
+        ("local_shape", lambda r, s: json.dumps(s.get("local_shape"))),
+        ("mpi_size", lambda r, s: s.get("mpi_size")),
+        ("rank", lambda r, s: s.get("rank")),
+        ("device", lambda r, s: s.get("device")),
+        ("backend", lambda r, s: s.get("backend")),
+        ("dtype", lambda r, s: s.get("dtype")),
+        ("mass", lambda r, s: s.get("mass")),
+        ("csw", lambda r, s: s.get("csw")),
+        ("tol", lambda r, s: s.get("tol")),
+        ("max_iter", lambda r, s: s.get("max_iter",
+                                         (r.get("qcu_log_config") or {}).get("log_max_iter"))),
+        ("solver", lambda r, s: s.get("solver")),
+        ("levels", lambda r, s: s.get("levels")),
+        ("outer", lambda r, s: s.get("outer")),
+        ("smoother", lambda r, s: s.get("smoother",
+                                         (r.get("qcu_log_config") or {}).get("log_smoother"))),
+        ("mu_pre", lambda r, s: s.get("mu_pre")),
+        ("mu_post", lambda r, s: s.get("mu_post")),
+        ("dof", lambda r, s: json.dumps(s.get("dof"))),
+        ("mg_grid", lambda r, s: json.dumps(s.get("mg_grid"))),
+        ("mixed_precision", lambda r, s: s.get("mixed_precision")),
+        ("fine64", lambda r, s: s.get("fine64")),
+        ("coarse_c64", lambda r, s: s.get("coarse_c64")),
+        ("mrhs_batch", lambda r, s: s.get("mrhs_batch")),
+        ("mrhs_task_count", lambda r, s: s.get("mrhs_task_count")),
+        ("mrhs_task_grouped", lambda r, s: s.get("mrhs_task_grouped")),
+        ("source_type", lambda r, s: s.get("source_type")),
+        ("source_count", lambda r, s: _source_count(r)),
+        ("source_range", lambda r, s: json.dumps(s.get("source_range"))),
+        ("t_list", lambda r, s: json.dumps(s.get("t_list"))),
+        ("mom", lambda r, s: s.get("mom")),
+        ("skip_postprocess", lambda r, s: _skip_flag(r)),
+        ("tune_winner", lambda r, s: s.get("tune_winner")),
+        ("tune_cached", lambda r, s: s.get("tune_cached")),
+        ("tune_searched", lambda r, s: s.get("tune_searched")),
+        ("script", lambda r, s: s.get("script")),
+        ("total_seconds", lambda r, s: s.get("total_seconds")),
+        ("lib_cuda", lambda r, s: r.get("lib_cuda")),
+        ("job_id", lambda r, s: r.get("job_id")),
+        ("host", lambda r, s: r.get("host")),
+        ("log", lambda r, s: r.get("log")),
+    ]
+    qcu_log_fields = [
+        "log_dof_list", "log_lat_size_list", "log_num_restart", "log_tol",
+        "log_max_iter", "log_Lt_full", "log_mg_grid_size", "log_smoother",
+        "log_cycle", "log_mg_levels", "log_mg_Lt_full", "log_mg_num_restart",
+        "log_mg_smoother", "log_mg_cycle", "log_mg_levels_warning",
+        "log_coarsest", "log_next", "log_coarse_volume", "log_solve_mode",
+        "log_native_multi_rhs_kernel", "log_batch_kernel_granularity",
+        "log_native_rhs_tile", "log_native_group_solver",
+        "log_native_multi_rhs_scope",
+    ]
+    qcu_cfg_rows = []
+    for run in sorted(runs, key=lambda r: (
+            str(r.get("lattice")), str(r.get("source")),
+            str(r.get("solver")), r.get("batch") or 0,
+            str(r.get("log")))):
+        if str(run.get("backend")) != "qcu":
+            continue
+        summary = run.get("summary", {}) or {}
+        logcfg = run.get("qcu_log_config") or {}
+        row = [
+            run.get("lattice"), run.get("source"), run.get("solver"),
+            run.get("batch"), run.get("log"),
+        ] + [fn(run, summary) for _, fn in qcu_cfg_cols]
+        row.extend([
+            json.dumps(logcfg.get(field)) if isinstance(
+                logcfg.get(field), (list, dict)) else logcfg.get(field)
+            for field in qcu_log_fields])
+        row.append(json.dumps(summary, sort_keys=True, default=str)[:30000])
+        qcu_cfg_rows.append(row)
+    _table(ws_ccfg, [
+        "run_lattice", "run_source", "run_solver", "run_batch", "run_log"] +
+        [name for name, _ in qcu_cfg_cols] + qcu_log_fields +
+        ["timing_summary_json"], qcu_cfg_rows)
     # Tune evidence
     ws = wb.create_sheet("09_Tune_Evidence")
     _sheet_style(ws, "Tune evidence", "QCU tune winner/config and QUDA tuning "
@@ -451,8 +678,10 @@ def main() -> int:
         "Ratios are computed ONLY when QCU and QUDA solve the same number of "
         "sources and belong to the same protocol group (full 12-source or L48 "
         "temporary compromise). Mismatched source counts (L48 laplace-eigen "
-        "default/best) are marked UNALIGNED with blank ratios. Tables also list "
-        "average solve seconds per single source.", ncols=19)
+        "default/best) are marked UNALIGNED with blank solve/total/peak "
+        "ratios. Tables also list average solve seconds per source and "
+        "config-aligned peak memory (process peak = total - min_free; QUDA "
+        "device_memory_used_MiB separate).", ncols=26)
     ratio_full, ratio_comp, ratio_unaligned = [], [], []
     ratio_summary = {"full": 0, "compromise": 0, "unaligned": 0}
     for lattice in LATTICES:
@@ -473,32 +702,49 @@ def main() -> int:
                 aligned = (qs is not None and qs == ds and qcomp == dcomp)
                 q_per = (qst["solve"] / qs) if qs else None
                 d_per = (dst["solve"] / ds) if ds else None
+                q_peak = _peak_mib(qc)
+                d_peak = _peak_mib(qd)
                 if aligned:
                     solve_ratio = (qst["solve"] / dst["solve"]
                                    if dst["solve"] else None)
                     total_ratio = (qst["total"] / dst["total"]
                                    if dst["total"] else None)
+                    peak_ratio = (q_peak / d_peak
+                                  if q_peak and d_peak else None)
                     if qcomp:
                         group = "L48 temporary compromise (aligned within compromise)"
                         note = (f"aligned source_count={qs} within temporary "
                                 "compromise; NOT comparable with full 12-source protocol")
+                        memory_note = (f"same source_count={qs} but memory configs "
+                                       "differ by batch/mrhs; compare only as "
+                                       "compromise-aligned: "
+                                       f"{_memory_config(qc)} vs {_memory_config(qd)}")
                         ratio_comp.append(None)  # placeholder for counting
                     else:
                         group = "full protocol (12 sources)"
                         note = f"aligned source_count={qs} full protocol"
+                        memory_note = (f"same source_count={qs} full protocol; "
+                                       f"batch/mrhs not identical: "
+                                       f"{_memory_config(qc)} vs {_memory_config(qd)}")
                         ratio_full.append(None)
                 else:
                     solve_ratio = None
                     total_ratio = None
+                    peak_ratio = None
                     group = "UNALIGNED"
                     note = (f"UNALIGNED: qcu sources={qs} vs quda sources={ds}; "
-                            "solve/total ratio not computed")
+                            "solve/total/peak ratio not computed")
+                    memory_note = (f"UNALIGNED: qcu sources={qs} vs quda sources={ds}; "
+                                   "peak memory ratio not computed")
                     ratio_unaligned.append(None)
                 row = [
                     lattice, source, solver, qc.get("log"), qd.get("log"),
                     qs, ds, qst["solve"], dst["solve"], q_per, d_per,
                     solve_ratio, qst["total"], dst["total"], total_ratio,
                     qst["setup"], dst["setup"], group, note,
+                    q_peak, d_peak, qd.get("device_memory_used_mib"),
+                    peak_ratio, _memory_config(qc), _memory_config(qd),
+                    memory_note,
                 ]
                 if aligned and qcomp:
                     ratio_comp[-1] = row
@@ -515,7 +761,10 @@ def main() -> int:
         "qcu_solve_s_per_source", "quda_solve_s_per_source",
         "solve_ratio_qcu_over_quda", "qcu_total_s", "quda_total_s",
         "total_ratio_qcu_over_quda", "qcu_setup_s", "quda_setup_s",
-        "comparison_group", "comparability_note"], ratio_rows)
+        "comparison_group", "comparability_note",
+        "qcu_peak_used_MiB", "quda_peak_used_MiB", "quda_device_used_MiB",
+        "peak_ratio_qcu_over_quda", "qcu_memory_config", "quda_memory_config",
+        "memory_alignment_note"], ratio_rows)
     full_n = len(ratio_full)
     comp_n = len(ratio_comp)
     if full_n:
@@ -545,15 +794,43 @@ def main() -> int:
         rc2.width = 24
         rc2.height = 10
         ws_ratio.add_chart(rc2, "P30")
+    if full_n:
+        rcm = BarChart()
+        rcm.title = "Full protocol (12 sources) aligned peak-memory ratio (process peak)"
+        rcm.y_axis.title = "QCU / QUDA"
+        data_ref = Reference(ws_ratio, min_col=23, min_row=4,
+                             max_row=4 + full_n)
+        cats = Reference(ws_ratio, min_col=1, min_row=5, max_row=4 + full_n)
+        rcm.add_data(data_ref, titles_from_data=True)
+        rcm.set_categories(cats)
+        rcm.width = 24
+        rcm.height = 10
+        ws_ratio.add_chart(rcm, "P56")
+    if comp_n:
+        rcm2 = BarChart()
+        rcm2.title = "L48 compromise aligned peak-memory ratio (same source count)"
+        rcm2.y_axis.title = "QCU / QUDA"
+        start_row = 5 + full_n
+        end_row = 4 + full_n + comp_n
+        data_ref = Reference(ws_ratio, min_col=23, min_row=4 + full_n,
+                             max_row=end_row)
+        cats = Reference(ws_ratio, min_col=1, min_row=start_row,
+                         max_row=end_row)
+        rcm2.add_data(data_ref, titles_from_data=True)
+        rcm2.set_categories(cats)
+        rcm2.width = 24
+        rcm2.height = 10
+        ws_ratio.add_chart(rcm2, "P82")
 
     # Dashboard with KPIs and protocol-split charts referenced from 12_Chart_Data.
     ws = wb.create_sheet("01_Dashboard")
     _sheet_style(ws, "T7/T8 Dashboard (protocol-split, source-count aligned)",
-                 "KPI and charts for total/solve/per-source-solve, peak memory, "
-                 "true residual, and QCU batch trend. Full-protocol (12-source "
-                 "L24/L32) and L48 temporary-compromise (4/2/1 sources) are in "
-                 "separate tables/charts; values come from 12_Chart_Data built "
-                 "from raw logs only.", ncols=10)
+                 "KPI and charts for total/solve/per-source-solve, process peak "
+                 "memory, true residual, and QCU batch sweep. Full-protocol "
+                 "(12-source L24/L32) and L48 aligned 4-source compromise are in "
+                 "separate tables/charts; L48 2/1-source rows are listed separately "
+                 "(excluded from charts); values come from 12_Chart_Data built from "
+                 "raw logs only.", ncols=10)
     cell_present = sum(1 for k, v in by_cell.items() if v)
     _table(ws, ["KPI", "Value"], [
         ["Runs collected", len(runs)],
@@ -581,10 +858,12 @@ def main() -> int:
     ws_chart = wb.create_sheet("12_Chart_Data")
     _sheet_style(ws_chart, "Chart data (split by protocol group)",
                  "Table A: full-protocol L24/L32 cells (12 sources each); "
-                 "Table B: L48 temporary-compromise cells with explicit "
-                 "source_count and per-source solve; Table C: QCU batch trend "
-                 "for full-protocol L24/L32 only. No chart mixes different "
-                 "source counts in one comparison.")
+                 "Table B: L48 temporary-compromise 4-source cells (chart source); "
+                 "Table C: L48 2/1-source rows listed only (excluded from charts); "
+                 "Table D: QCU batch sweep for full-protocol L24/L32 (12 sources). "
+                 "No chart mixes different source counts in one comparison; peak "
+                 "memory is process peak total - min_free and memory_config is "
+                 "recorded per row.")
 
     def _cell_choice(cell_runs, backend):
         if backend == "qcu":
@@ -619,13 +898,14 @@ def main() -> int:
     full_chart_headers = [
         "cell", "lattice", "backend", "source", "solver", "setup_s",
         "solve_s", "total_s", "solve_s_per_source", "iter_min", "iter_max",
-        "max_true_residual", "peak_MiB"]
+        "max_true_residual", "peak_MiB", "memory_config"]
     full_chart_rows = []
     l48_headers = [
         "cell", "lattice", "backend", "source", "solver", "source_count",
         "setup_s", "solve_s", "solve_s_per_source", "total_s",
-        "max_true_residual", "peak_MiB"]
-    l48_rows = []
+        "max_true_residual", "peak_MiB", "memory_config"]
+    l48_aligned_rows = []
+    l48_other_rows = []
     for lattice in LATTICES:
         for backend in BACKENDS:
             for source in SOURCES:
@@ -637,24 +917,34 @@ def main() -> int:
                     st, its, max_res, peak, sc, per_src = _cell_metrics(chosen)
                     label = f"{lattice}_{backend}_{source}_{solver}"
                     if lattice == "L48":
-                        l48_rows.append([
+                        row = [
                             label, lattice, backend, source, solver, sc,
                             st["setup"], st["solve"], per_src, st["total"],
-                            max_res, (peak / 2 ** 20) if peak else None])
+                            max_res, (peak / 2 ** 20) if peak else None,
+                            _memory_config(chosen)]
+                        if sc == 4:
+                            l48_aligned_rows.append(row)
+                        else:
+                            l48_other_rows.append(row)
                     else:
                         full_chart_rows.append([
                             label, lattice, backend, source, solver,
                             st["setup"], st["solve"], st["total"], per_src,
                             min(its) if its else None,
                             max(its) if its else None, max_res,
-                            (peak / 2 ** 20) if peak else None])
+                            (peak / 2 ** 20) if peak else None,
+                            _memory_config(chosen)])
     end_a = _write_block(ws_chart, full_chart_headers, full_chart_rows, 4)
     l48_header_row = end_a + 2
-    end_b = _write_block(ws_chart, l48_headers, l48_rows, l48_header_row)
-    batch_header_row = end_b + 2
+    end_b = _write_block(ws_chart, l48_headers, l48_aligned_rows,
+                         l48_header_row)
+    other_header_row = end_b + 2
+    end_c = _write_block(ws_chart, l48_headers, l48_other_rows,
+                         other_header_row)
+    batch_header_row = end_c + 2
     batch_headers = [
         "cell_batch", "cell", "batch", "source_count", "solve_s",
-        "solve_s_per_source", "total_s", "peak_MiB"]
+        "solve_s_per_source", "total_s", "peak_MiB", "memory_config"]
     batch_rows = []
     for run in sorted(runs, key=lambda r: (str(r.get("lattice")),
                                            str(r.get("source")),
@@ -670,10 +960,11 @@ def main() -> int:
         batch_rows.append([
             f"{label}_b{run.get('batch')}", label, run.get("batch"), sc,
             st["solve"], (st["solve"] / sc if sc else None), st["total"],
-            (peak / 2 ** 20) if peak else None,
+            (peak / 2 ** 20) if peak else None, _memory_config(run),
         ])
     _write_block(ws_chart, batch_headers, batch_rows, batch_header_row)
-    # Charts on Dashboard: full-protocol and L48-compromise are separate.
+    # Charts on Dashboard: full-protocol and L48 4-source are separate; L48
+    # 2/1-source rows (Table C) are listed only and excluded from charts.
     if full_chart_rows:
         n = len(full_chart_rows)
         last = 4 + n
@@ -689,7 +980,7 @@ def main() -> int:
         chart1.height = 10
         ws.add_chart(chart1, "D4")
         chart2 = BarChart()
-        chart2.title = "Full protocol (12 sources): clean peak device memory (MiB)"
+        chart2.title = "Full protocol (12 sources): process peak memory = total - min_free (MiB)"
         chart2.y_axis.title = "MiB"
         data_ref = Reference(ws_chart, min_col=13, min_row=4, max_row=last)
         chart2.add_data(data_ref, titles_from_data=True)
@@ -706,12 +997,12 @@ def main() -> int:
         chart3.width = 28
         chart3.height = 10
         ws.add_chart(chart3, "D44")
-    if l48_rows:
-        n48 = len(l48_rows)
+    if l48_aligned_rows:
+        n48 = len(l48_aligned_rows)
         first48 = l48_header_row + 1
         last48 = l48_header_row + n48
         chart4 = BarChart()
-        chart4.title = "L48 temporary compromise: solve seconds and per-source solve seconds"
+        chart4.title = "L48 compromise (aligned 4 sources): solve seconds and per-source solve seconds"
         chart4.y_axis.title = "seconds"
         data_ref = Reference(ws_chart, min_col=8, max_col=9,
                              min_row=l48_header_row, max_row=last48)
@@ -722,7 +1013,7 @@ def main() -> int:
         chart4.height = 10
         ws.add_chart(chart4, "D64")
         chart5 = BarChart()
-        chart5.title = "L48 temporary compromise: clean peak device memory (MiB)"
+        chart5.title = "L48 compromise (aligned 4 sources): process peak memory = total - min_free (MiB)"
         chart5.y_axis.title = "MiB"
         data_ref = Reference(ws_chart, min_col=12, min_row=l48_header_row,
                              max_row=last48)
@@ -732,7 +1023,7 @@ def main() -> int:
         chart5.height = 10
         ws.add_chart(chart5, "D84")
         chart6 = BarChart()
-        chart6.title = "L48 temporary compromise: max independent true residual"
+        chart6.title = "L48 compromise (aligned 4 sources): max independent true residual"
         chart6.y_axis.title = "relative residual"
         data_ref = Reference(ws_chart, min_col=11, min_row=l48_header_row,
                              max_row=last48)
@@ -744,7 +1035,7 @@ def main() -> int:
     if batch_rows:
         nb = len(batch_rows)
         chart7 = BarChart()
-        chart7.title = "QCU batch trend (full protocol L24/L32, 12 sources): solve seconds"
+        chart7.title = "QCU batch sweep (L24/L32 full protocol, 12 sources): solve seconds"
         chart7.y_axis.title = "seconds"
         data_ref = Reference(ws_chart, min_col=5,
                              min_row=batch_header_row,
@@ -756,6 +1047,17 @@ def main() -> int:
         chart7.width = 28
         chart7.height = 12
         ws.add_chart(chart7, "D124")
+        chart8 = BarChart()
+        chart8.title = "QCU batch sweep (L24/L32 full protocol, 12 sources): process peak memory (MiB)"
+        chart8.y_axis.title = "MiB"
+        data_ref = Reference(ws_chart, min_col=8,
+                             min_row=batch_header_row,
+                             max_row=batch_header_row + nb)
+        chart8.add_data(data_ref, titles_from_data=True)
+        chart8.set_categories(cats)
+        chart8.width = 28
+        chart8.height = 12
+        ws.add_chart(chart8, "D144")
     OUT.parent.mkdir(parents=True, exist_ok=True)
     wb.save(OUT)
     print(f"wrote {OUT} ({OUT.stat().st_size} bytes)")

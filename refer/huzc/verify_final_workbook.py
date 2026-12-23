@@ -16,7 +16,7 @@ REQUIRED = [
     "04_Stage_Breakdown", "05_Iterations_Residual", "06_Clean_Memory",
     "07_CPU_Comparison", "08_Config_Identity", "09_Tune_Evidence",
     "10_Job_Ledger", "11_Evidence_Notes", "12_Chart_Data",
-    "13_QUDA_QCU_Ratio",
+    "13_QUDA_QCU_Ratio", "14_QUDA_Config", "15_QCU_Config",
 ]
 
 
@@ -46,7 +46,8 @@ def main() -> int:
         "setup_s", "solve_s", "total_s", "iterations",
         "max_true_residual", "peak_used_MiB", "gate_events",
         "setup_plus_solve_s", "residual_gate_formula", "compromise_marker",
-        "source_count", "alignment_note", "solve_s_per_source"]
+        "source_count", "alignment_note", "solve_s_per_source",
+        "memory_config", "quda_device_used_MiB"]
     if headers[:len(expected_headers)] != expected_headers:
         failures.append(f"summary headers mismatch: {headers}")
     summary_rows = ws_sum.max_row - 4
@@ -61,6 +62,8 @@ def main() -> int:
         src_count = ws_sum.cell(row=r, column=17).value
         alignment = ws_sum.cell(row=r, column=18).value
         per_src = ws_sum.cell(row=r, column=19).value
+        mem_cfg = ws_sum.cell(row=r, column=20).value
+        peak = ws_sum.cell(row=r, column=12).value
         if isinstance(n, str) and n.startswith("="):
             formula_count += 1
         if isinstance(o, str) and o.startswith("=IF("):
@@ -75,6 +78,10 @@ def main() -> int:
                 failures.append(f"missing alignment_note at row {r}")
             if not isinstance(per_src, (int, float)):
                 failures.append(f"missing solve_s_per_source at row {r}")
+            if not isinstance(peak, (int, float)):
+                failures.append(f"missing peak_used_MiB at row {r}")
+            if not mem_cfg:
+                failures.append(f"missing memory_config at row {r}")
     # Verify source-count alignment on the ratio sheet.
     ws_ratio = wb["13_QUDA_QCU_Ratio"]
     ratio_headers = [ws_ratio.cell(row=4, column=c).value
@@ -85,7 +92,10 @@ def main() -> int:
         "qcu_solve_s_per_source", "quda_solve_s_per_source",
         "solve_ratio_qcu_over_quda", "qcu_total_s", "quda_total_s",
         "total_ratio_qcu_over_quda", "qcu_setup_s", "quda_setup_s",
-        "comparison_group", "comparability_note"]
+        "comparison_group", "comparability_note",
+        "qcu_peak_used_MiB", "quda_peak_used_MiB", "quda_device_used_MiB",
+        "peak_ratio_qcu_over_quda", "qcu_memory_config", "quda_memory_config",
+        "memory_alignment_note"]
     if ratio_headers[:len(expected_ratio_headers)] != expected_ratio_headers:
         failures.append(f"ratio headers mismatch: {ratio_headers}")
     aligned_full = aligned_comp = unaligned = 0
@@ -95,17 +105,24 @@ def main() -> int:
         ratio = ws_ratio.cell(row=r, column=12).value
         group = ws_ratio.cell(row=r, column=18).value
         note = ws_ratio.cell(row=r, column=19).value
+        q_peak = ws_ratio.cell(row=r, column=20).value
+        d_peak = ws_ratio.cell(row=r, column=21).value
+        peak_ratio = ws_ratio.cell(row=r, column=23).value
         if group == "UNALIGNED":
             unaligned += 1
             if ratio is not None:
-                failures.append(f"unaligned ratio should be blank at row {r}")
+                failures.append(f"unaligned solve ratio should be blank at row {r}")
+            if peak_ratio is not None:
+                failures.append(f"unaligned peak ratio should be blank at row {r}")
             if qs == ds:
                 failures.append(f"unaligned row has equal sources at row {r}")
         else:
             if qs is None or qs != ds:
                 failures.append(f"aligned row source mismatch at row {r}")
             if ratio is None:
-                failures.append(f"aligned row missing ratio at row {r}")
+                failures.append(f"aligned row missing solve ratio at row {r}")
+            if q_peak is None or d_peak is None or peak_ratio is None:
+                failures.append(f"aligned row missing peak memory/ratio at row {r}")
             if group.startswith("full"):
                 aligned_full += 1
             else:
@@ -114,6 +131,44 @@ def main() -> int:
                 failures.append(f"aligned row missing note at row {r}")
     if unaligned == 0:
         failures.append("expected at least one UNALIGNED ratio row")
+    # Verify explicit QUDA config sheet covers all QUDA runs and required params.
+    ws_qcfg = wb["14_QUDA_Config"]
+    qheaders = [ws_qcfg.cell(row=4, column=c).value
+                for c in range(1, ws_qcfg.max_column + 1)]
+    required_qfields = [
+        "solver", "multigrid", "levels", "mg_block", "nvec", "nu_pre",
+        "nu_post", "smoother", "sloppy_precision", "mrhs", "max_iter", "tol",
+        "solve_tol", "mass", "csw", "source_count", "lattice", "grid",
+        "local_shape", "dtype"]
+    for field in required_qfields:
+        if field not in qheaders:
+            failures.append(f"QUDA config missing column {field}")
+    if summary_path.exists():
+        quda_runs = sum(
+            1 for r in json.loads(summary_path.read_text()).get("runs", [])
+            if str(r.get("backend")) == "quda")
+        qrows = ws_qcfg.max_row - 4
+        if qrows != quda_runs:
+            failures.append(f"QUDA config rows {qrows} != QUDA runs {quda_runs}")
+    ws_qccfg = wb["15_QCU_Config"]
+    ccheaders = [ws_qccfg.cell(row=4, column=c).value
+                 for c in range(1, ws_qccfg.max_column + 1)]
+    required_ccfields = [
+        "solver", "levels", "outer", "smoother", "mu_pre", "mu_post",
+        "dof", "mg_grid", "mixed_precision", "fine64", "coarse_c64",
+        "mrhs_batch", "max_iter", "tol", "mass", "csw", "source_count",
+        "lattice", "grid", "local_shape", "dtype", "log_dof_list",
+        "log_max_iter", "log_tol", "log_mg_levels", "log_solve_mode"]
+    for field in required_ccfields:
+        if field not in ccheaders:
+            failures.append(f"QCU config missing column {field}")
+    if summary_path.exists():
+        qcu_runs = sum(
+            1 for r in json.loads(summary_path.read_text()).get("runs", [])
+            if str(r.get("backend")) == "qcu")
+        crows = ws_qccfg.max_row - 4
+        if crows != qcu_runs:
+            failures.append(f"QCU config rows {crows} != QCU runs {qcu_runs}")
     dashboard = wb["01_Dashboard"]
     chart_count = len(dashboard._charts)
     if chart_count < 4:

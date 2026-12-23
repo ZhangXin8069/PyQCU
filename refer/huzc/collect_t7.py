@@ -101,8 +101,64 @@ def _parse_qcu(path: Path) -> dict:
                    if row.get("gate_events") not in (None, "None")]
     gate_disabled = [row.get("gate_disabled") for row in solves
                      if row.get("gate_disabled") not in (None, "None")]
+    qcfg = {}
+    for key, pat in (
+            ("log_dof_list", r"self\.dof_list:(\[[^\]]*\])"),
+            ("log_lat_size_list", r"self\.lat_size_list:(\[\[.*?\]\])"),
+            ("log_num_restart", r"num_restart:(\d+)"),
+            ("log_tol", r"\btol:([-+0-9.eE]+)"),
+            ("log_max_iter", r"max_iter:(\d+)"),
+            ("log_Lt_full", r"Lt_full:(\d+)"),
+            ("log_mg_grid_size", r"mg_grid_size:(\[[^\]]*\])"),
+            ("log_smoother", r"smoother:(\S+)"),
+            ("log_cycle", r"cycle:(\S+)")):
+        m = re.search(pat, text, re.M)
+        if m:
+            val = m.group(1)
+            if key in ("log_num_restart", "log_max_iter", "log_Lt_full"):
+                qcfg[key] = int(val)
+            elif key == "log_tol":
+                try:
+                    qcfg[key] = float(val)
+                except ValueError:
+                    qcfg[key] = val
+            elif key in ("log_dof_list", "log_mg_grid_size",
+                         "log_lat_size_list"):
+                qcfg[key] = _literal_list(val)
+            else:
+                qcfg[key] = val
+    m = re.search(
+        r"MG_INIT_COMPLETE:\s*(\d+) levels, Lt_full=(\d+), "
+        r"num_restart=(\d+), smoother=(\w+), cycle=(\w+)", text)
+    if m:
+        qcfg["log_mg_levels"] = int(m.group(1))
+        qcfg["log_mg_Lt_full"] = int(m.group(2))
+        qcfg["log_mg_num_restart"] = int(m.group(3))
+        qcfg["log_mg_smoother"] = m.group(4)
+        qcfg["log_mg_cycle"] = m.group(5)
+    m = re.search(
+        r"Legacy-MultiGrid levels=(\d+), coarsest=(\[[^\]]*\]), "
+        r"next=(\[[^\]]*\]), volume=(\d+)", text)
+    if m:
+        qcfg["log_mg_levels_warning"] = int(m.group(1))
+        qcfg["log_coarsest"] = _literal_list(m.group(2))
+        qcfg["log_next"] = _literal_list(m.group(3))
+        qcfg["log_coarse_volume"] = int(m.group(4))
+    solve_first = next((ln for ln in text.splitlines()
+                        if ln.startswith("PYQCU_REF_SOLVE ")), "")
+    for key, pat in (
+            ("log_solve_mode", r"\bmode=(\S+)"),
+            ("log_native_multi_rhs_kernel", r"\bnative_multi_rhs_kernel=(\S+)"),
+            ("log_batch_kernel_granularity", r"\bbatch_kernel_granularity=(\S+)"),
+            ("log_native_rhs_tile", r"\bnative_rhs_tile=(\S+)"),
+            ("log_native_group_solver", r"\bnative_group_solver=(\S+)"),
+            ("log_native_multi_rhs_scope", r"\bnative_multi_rhs_scope=(\S+)")):
+        mm = re.search(pat, solve_first)
+        if mm:
+            qcfg[key] = mm.group(1)
     return {
         "kind": "qcu",
+        "qcu_log_config": qcfg,
         "log": str(path.relative_to(REPO)),
         "lib_cuda": lib_match.group(1) if lib_match else None,
         "host": host_match.group(1) if host_match else None,
@@ -170,8 +226,56 @@ def _parse_quda(path: Path) -> dict:
                 mem_rows.append({"stage": mm.group(1), "free": int(mm.group(2)),
                                  "total": int(mm.group(3))})
     min_mem = min(mem_rows, key=lambda r: r["free"]) if mem_rows else None
+    qcfg = {}
+    m_cfg = re.search(
+        r"solver=(\S+) multigrid=(\S+) n_level=(\d+) "
+        r"geo_block_size=(\[\[.*?\]\]) n_vec=(\[.*?\]) "
+        r"nu_pre=(\[.*?\]) nu_post=(\[.*?\]) smoother=(\S+) "
+        r"enable_tuning=(\S+) resource_path=(\S*)", text)
+    if m_cfg:
+        qcfg["log_solver"] = m_cfg.group(1)
+        qcfg["log_multigrid"] = m_cfg.group(2)
+        qcfg["log_n_level"] = int(m_cfg.group(3))
+        qcfg["log_geo_block_size"] = _literal_list(m_cfg.group(4))
+        qcfg["log_n_vec"] = _literal_list(m_cfg.group(5))
+        qcfg["log_nu_pre"] = _literal_list(m_cfg.group(6))
+        qcfg["log_nu_post"] = _literal_list(m_cfg.group(7))
+        qcfg["log_smoother"] = m_cfg.group(8)
+        qcfg["log_enable_tuning"] = m_cfg.group(9)
+        qcfg["log_resource_path"] = m_cfg.group(10)
+    m_init = re.search(r"PYQCU::(?:HUZC|SUSH)_REF_QUDA: init (.+)", text)
+    if m_init:
+        line = m_init.group(1)
+        for key, pat in (
+                ("log_ens", r"\bens=(\d+)"), ("log_conf_id", r"\bconf=(\d+)"),
+                ("log_cfg_id", r"\bcfg=(\d+)"),
+                ("log_mass", r"\bmass=([-+0-9.eE]+)"),
+                ("log_csw", r"\bcsw=([-+0-9.eE]+)"),
+                ("log_tol", r"\btol=([-+0-9.eE]+)"),
+                ("log_torch", r"\btorch=(\S+)"),
+                ("log_pyquda", r"\bpyquda=(\S+)"),
+                ("log_rank", r"\brank=(\d+)"), ("log_size", r"\bsize=(\d+)")):
+            mm = re.search(pat, line)
+            if mm:
+                qcfg[key] = (int(mm.group(1))
+                             if key in ("log_ens", "log_conf_id", "log_cfg_id",
+                                        "log_rank", "log_size")
+                             else mm.group(1))
+        for key, pat in (
+                ("log_device", r"\bdevice=(\S+)"),
+                ("log_backend", r"\bbackend=(\S+)")):
+            mm = re.search(pat, line)
+            if mm:
+                qcfg[key] = mm.group(1)
+    req = re.findall(r"requested\s*=\s*([-+0-9.eE]+)", text)
+    if req:
+        try:
+            qcfg["log_requested_tol"] = float(req[-1])
+        except ValueError:
+            pass
     return {
         "kind": "quda",
+        "quda_log_config": qcfg,
         "log": str(path.relative_to(REPO)),
         "lib_cuda": lib_match.group(1) if lib_match else None,
         "host": host_match.group(1) if host_match else None,
